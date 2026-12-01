@@ -91,6 +91,13 @@ test('each vendor keeps its own close time and the order records the chosen vend
   assert.equal(okB.response.status, 200);
   const bOrder = database.get("SELECT vendor, vendor_id, total_amount FROM orders WHERE user_id = 'user-2' AND status = 'ACTIVE'");
   assert.deepEqual({ ...bOrder }, { vendor: 'Vendor B', vendor_id: 'canonical-vendor-b', total_amount: 190 });
+
+  // The calendar splits the day's portions per vendor.
+  const calendar = await callOrderRoute(database, '/api/calendar', { method: 'GET', now: early }, userProfile());
+  const event = calendar.body.events?.[ORDER_DATE] || calendar.body[ORDER_DATE];
+  assert.equal(event.totalQuantity, 3);
+  assert.equal(event.vendorQuantity, 1);
+  assert.deepEqual(event.extraVendors.map(({ vendor, quantity }) => ({ vendor, quantity })), [{ vendor: 'Vendor B', quantity: 2 }]);
 });
 
 test('one order per day: switching vendor replaces the order, but not after the old vendor closed', async () => {
