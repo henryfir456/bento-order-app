@@ -135,7 +135,9 @@ export const handleScheduled = async (
     status: result.status,
     businessDate: result.businessDate,
     targetDate: result.targetDate,
-    ...(result.vendor ? { vendor: result.vendor } : {})
+    ...(result.vendor ? { vendor: result.vendor } : {}),
+    ...(result.primaryVendor ? { primaryVendor: result.primaryVendor } : {}),
+    ...(result.backfilledDate ? { backfilledDate: result.backfilledDate } : {})
   };
   if (typeof logger?.log === 'function') logger.log(JSON.stringify(logEntry));
   return result;

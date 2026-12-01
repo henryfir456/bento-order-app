@@ -27,6 +27,13 @@
 - Add explicitly labeled, browser-memory-only Vendor and Admin settlement fixtures for local order, partial-transfer, dispute, correction, and reversal UAT; these do not authenticate with LINE or call the Worker or a bank (Issues #123–#125).
 - Add a read-only formal Worker/D1 drift report and make the direct release runner stop when D1 migration state is not in sync; formal deployment remains a direct Wrangler or Cloudflare API action.
 
+## [0.24.1] - 2026-12-01
+
+### Changed
+- The automatic 禾拾 opening now runs five business days ahead (was three). A day that already has another vendor (e.g. 蔡老師) keeps it and gets 禾拾 added as a second vendor. During the switch the day before the target is filled too, but only when nobody has set anything on it.
+- A like on a day already open with another vendor adds 蔡老師 as a second vendor instead of doing nothing; withdrawing the last like removes it again (only when it was opened by likes and has no active 蔡老師 orders). If 蔡老師 was the like-opened main vendor and a second vendor exists, that vendor becomes the main one.
+- The Admin order overview can show one vendor at a time when a day has several.
+
 ## [0.24.0] - 2026-12-01
 
 ### Added

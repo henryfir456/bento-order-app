@@ -208,3 +208,48 @@ test('18:00 close notice goes to each mode-B vendor with only its own orders', a
   assert.match(bodies[0], /^Vendor A：/);
   assert.match(bodies[1], /^Vendor B：.*Bento B × 2/s);
 });
+
+const like = (database, date, lineUserId = 'user-1', token = 'token-user') => callOrderRoute(
+  database,
+  `/api/calendar/${date}/like`,
+  { method: 'POST', now: new Date('2026-09-05T00:00:00.000Z') },
+  userProfile(lineUserId, token)
+);
+const extraRows = (database, date = ORDER_DATE) => database.database.prepare(
+  'SELECT vendor, mode FROM calendar_extra_vendors WHERE order_date = ? ORDER BY vendor'
+).all(date).map((row) => ({ ...row }));
+
+test('a like on a day already open with 禾拾 adds 蔡老師 as a second vendor; withdrawing it removes it', async () => {
+  const database = seedTwoVendors();
+  database.run("UPDATE calendar_settings SET vendor = '禾拾', mode = 'B' WHERE order_date = ?", ORDER_DATE);
+  const liked = await like(database, ORDER_DATE);
+  assert.equal(liked.response.status, 200);
+  assert.equal(database.get('SELECT vendor FROM calendar_settings WHERE order_date = ?', ORDER_DATE).vendor, '禾拾');
+  assert.deepEqual(extraRows(database), [{ vendor: '蔡老師', mode: 'A' }]);
+
+  await like(database, ORDER_DATE);
+  assert.deepEqual(extraRows(database), []);
+  assert.equal(database.get('SELECT vendor FROM calendar_settings WHERE order_date = ?', ORDER_DATE).vendor, '禾拾');
+});
+
+test('an Admin-added 蔡老師 second vendor is not removed by likes', async () => {
+  const database = seedTwoVendors();
+  database.run("UPDATE calendar_settings SET vendor = '禾拾', mode = 'B' WHERE order_date = ?", ORDER_DATE);
+  await addExtra(database, { vendor: '蔡老師', mode: 'A' });
+  await like(database, ORDER_DATE);
+  await like(database, ORDER_DATE);
+  assert.deepEqual(extraRows(database), [{ vendor: '蔡老師', mode: 'A' }]);
+});
+
+test('withdrawing the last like of a like-opened 蔡老師 day hands the day to the second vendor', async () => {
+  const database = seedTwoVendors();
+  const date = '2026-09-10';
+  await like(database, date);
+  assert.equal(database.get('SELECT vendor FROM calendar_settings WHERE order_date = ?', date).vendor, '蔡老師');
+  database.run(`
+    INSERT INTO calendar_extra_vendors (order_date, vendor, mode) VALUES (?, '禾拾', 'B')
+  `, date);
+  await like(database, date);
+  assert.deepEqual({ ...database.get('SELECT vendor, mode FROM calendar_settings WHERE order_date = ?', date) }, { vendor: '禾拾', mode: 'B' });
+  assert.deepEqual(extraRows(database, date), []);
+});

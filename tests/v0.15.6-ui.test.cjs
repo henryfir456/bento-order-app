@@ -27,7 +27,9 @@ test('detail view groups by floor and keeps person, item, quantity, and price fi
   const summary = read('src/features/admin/AdminOrderSummary.jsx');
   const detailView = summary.match(/\{activeTab === 'detail'[\s\S]*?\n\s+\)\}/)?.[0] || '';
 
-  assert.match(detailView, /groupOrdersByFloor\(adminSummary\.todayOrders\)/);
+  // Detail rows come from the day's orders, narrowed to one vendor when the Admin picks one.
+  assert.match(summary, /const allOrders = adminSummary\.todayOrders \|\| \[\]/);
+  assert.match(detailView, /groupOrdersByFloor\(visibleOrders\)/);
   assert.match(detailView, /\{o\.name\}/);
   assert.match(detailView, /itemName: o\.display_item_name \|\| o\.item_name/);
   assert.match(detailView, /\{o\.quantity\}/);

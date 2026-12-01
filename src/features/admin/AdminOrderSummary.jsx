@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { formatSignedAmount } from '../orders/amountFormat.js';
 import { shiftDateInput } from '../../dateUtils';
-import { aggregateOrdersByItem, duplicateItemLabelKeys, formatOrderItemLabel, groupOrdersByFloor, ORDER_SUMMARY_TABS } from './orderSummary.js';
+import { aggregateOrdersByFloor, aggregateOrdersByItem, duplicateItemLabelKeys, formatOrderItemLabel, groupOrdersByFloor, ORDER_SUMMARY_TABS } from './orderSummary.js';
 import LoadingNote from '../../components/ui/LoadingNote';
 
 export default function AdminOrderSummary({
@@ -10,16 +10,28 @@ export default function AdminOrderSummary({
   adminSummary,
   adminSummaryLoading,
   adminSummaryError,
-  aggregatedOrders
+  aggregatedOrders: dayFloorOrders
 }) {
   const [activeTab, setActiveTab] = useState('detail');
-  const totalOrdersByItem = aggregateOrdersByItem(adminSummary.todayOrders);
-  const totalItemCount = totalOrdersByItem.reduce((sum, { quantity }) => sum + quantity, 0);
-  const duplicateLabels = duplicateItemLabelKeys(adminSummary.todayOrders);
+  const [vendorFilter, setVendorFilter] = useState('');
+  const allOrders = adminSummary.todayOrders || [];
+  const lineVendor = (o) => o.vendor || o.item_vendor || '';
   // One vendor per day is the norm: name it once under the title instead of on every line.
-  const vendorNames = [...new Set((adminSummary.todayOrders || [])
-    .map((o) => o.item_vendor || o.vendor || '').filter(Boolean))];
-  const itemVendor = (vendor) => (vendorNames.length > 1 ? vendor : '');
+  const vendorNames = [...new Set(allOrders.map(lineVendor).filter(Boolean))];
+  // Several vendors on one day: the Admin can look at one vendor at a time.
+  const activeVendor = vendorNames.length > 1 && vendorNames.includes(vendorFilter) ? vendorFilter : '';
+  const visibleOrders = activeVendor ? allOrders.filter((o) => lineVendor(o) === activeVendor) : allOrders;
+  const aggregatedOrders = activeVendor ? aggregateOrdersByFloor(visibleOrders) : dayFloorOrders;
+  const visibleTotalItems = activeVendor
+    ? visibleOrders.reduce((sum, o) => sum + Number(o.quantity || 0), 0)
+    : adminSummary.totalItems;
+  const visibleTotalAmount = activeVendor
+    ? visibleOrders.reduce((sum, o) => sum + Number(o.subtotal || 0), 0)
+    : adminSummary.totalAmount;
+  const totalOrdersByItem = aggregateOrdersByItem(visibleOrders);
+  const totalItemCount = totalOrdersByItem.reduce((sum, { quantity }) => sum + quantity, 0);
+  const duplicateLabels = duplicateItemLabelKeys(visibleOrders);
+  const itemVendor = (vendor) => (vendorNames.length > 1 && !activeVendor ? vendor : '');
 
   return (
 <>
@@ -71,14 +83,32 @@ export default function AdminOrderSummary({
                   </div>
                 ) : (
                   <>
+                    {vendorNames.length > 1 && (
+                      <div className="flex gap-1 rounded-2xl border border-gray-200 bg-white p-1 shadow-sm" role="tablist" aria-label="依店家檢視">
+                        {['', ...vendorNames].map((vendor) => (
+                          <button
+                            key={vendor || 'all'}
+                            type="button"
+                            role="tab"
+                            aria-selected={activeVendor === vendor}
+                            onClick={() => setVendorFilter(vendor)}
+                            className={`min-w-0 flex-1 truncate rounded-xl px-2 py-2 text-xs font-bold transition ${activeVendor === vendor
+                              ? 'bg-emerald-700 text-white shadow-sm'
+                              : 'text-gray-600 hover:bg-emerald-50'}`}
+                          >
+                            {vendor || '全部店家'}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <div className="grid grid-cols-2 gap-2">
                       <div className="bg-white p-3 rounded-2xl shadow-sm border border-emerald-900/10">
                         <div className="text-xs text-gray-500">總份數</div>
-                        <div className="text-xl font-bold text-[#2C4A3E]">{adminSummary.totalItems}</div>
+                        <div className="text-xl font-bold text-[#2C4A3E]">{visibleTotalItems}</div>
                       </div>
                       <div className="bg-white p-3 rounded-2xl shadow-sm border border-emerald-900/10">
                         <div className="text-xs text-gray-500">總金額</div>
-                        <div className="text-xl font-bold text-[#2C4A3E]">{formatSignedAmount(adminSummary.totalAmount)}</div>
+                        <div className="text-xl font-bold text-[#2C4A3E]">{formatSignedAmount(visibleTotalAmount)}</div>
                       </div>
                     </div>
 
@@ -101,11 +131,11 @@ export default function AdminOrderSummary({
 
                     {activeTab === 'detail' && (
                       <div className="bg-white p-4 rounded-2xl shadow-sm border border-emerald-900/10 space-y-3">
-                        {adminSummary.todayOrders.length === 0 ? (
+                        {visibleOrders.length === 0 ? (
                           <p className="text-xs text-gray-400 text-center py-4">此日期尚無訂單</p>
                         ) : (
                           <div className="space-y-4">
-                            {groupOrdersByFloor(adminSummary.todayOrders).map(({ floor, orders }) => (
+                            {groupOrdersByFloor(visibleOrders).map(({ floor, orders }) => (
                               <div key={floor} className="space-y-2">
                                 <h4 className="text-sm font-bold text-emerald-800 border-b border-emerald-100 pb-1">{floor} 訂單</h4>
                                 {orders.map((o, idx) => (
