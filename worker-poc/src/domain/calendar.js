@@ -503,7 +503,10 @@ ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?'
       ...(vendor && extraVendorsByDate[row.order_date]
         ? {
           extraVendors: extraVendorsByDate[row.order_date],
-          vendorQuantity: vendorQuantitiesByDate[row.order_date]?.[vendor] || 0
+          // Orders without a matching extra vendor count under the primary,
+          // so the per-vendor numbers always add up to totalQuantity.
+          vendorQuantity: Math.max(0, (orderQuantitiesByDate[row.order_date] || 0)
+            - extraVendorsByDate[row.order_date].reduce((sum, extra) => sum + extra.quantity, 0))
         }
         : {}),
       ...(dailyFlavorsByDate[row.order_date] ? {
