@@ -410,12 +410,12 @@ export const getCalendarEvents = async (
     ORDER BY order_date ASC
   `).all();
   const orderQuantitiesResult = await database.prepare(`
-    SELECT o.order_date, SUM(oi.quantity) AS total_quantity
+    SELECT o.order_date, o.vendor, SUM(oi.quantity) AS total_quantity
     FROM orders o
     JOIN order_items oi ON oi.order_id = o.order_id
     WHERE o.status <> 'CANCELLED'
 ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?' : ''}
-    GROUP BY o.order_date
+    GROUP BY o.order_date, o.vendor
     ORDER BY o.order_date ASC
   `).bind(...[fromDate, toDate].filter(Boolean)).all();
   const dailyFlavorsResult = await database.prepare(`
@@ -454,10 +454,19 @@ ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?'
     `).all()
     : { results: [] };
   const likeRows = rowsFrom(likesResult);
-  const orderQuantitiesByDate = rowsFrom(orderQuantitiesResult).reduce((totals, row) => {
-    totals[row.order_date] = Number(row.total_quantity || 0);
-    return totals;
-  }, {});
+  const orderQuantitiesByDate = {};
+  const vendorQuantitiesByDate = {};
+  for (const row of rowsFrom(orderQuantitiesResult)) {
+    const quantity = Number(row.total_quantity || 0);
+    orderQuantitiesByDate[row.order_date] = (orderQuantitiesByDate[row.order_date] || 0) + quantity;
+    const byVendor = (vendorQuantitiesByDate[row.order_date] ||= {});
+    const vendorName = normalizeMenuVendor(row.vendor);
+    byVendor[vendorName] = (byVendor[vendorName] || 0) + quantity;
+  }
+  // Multi-vendor days also carry each vendor's own portion count.
+  for (const [date, extras] of Object.entries(extraVendorsByDate)) {
+    for (const extra of extras) extra.quantity = vendorQuantitiesByDate[date]?.[extra.vendor] || 0;
+  }
   const dailyFlavorsByDate = rowsFrom(dailyFlavorsResult).reduce((flavors, row) => {
     const date = String(row.service_date || '').trim();
     const name = String(row.flavor_name || '').trim();
@@ -492,7 +501,10 @@ ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?'
       lunarLabel: null,
       totalQuantity: orderQuantitiesByDate[row.order_date] || 0,
       ...(vendor && extraVendorsByDate[row.order_date]
-        ? { extraVendors: extraVendorsByDate[row.order_date] }
+        ? {
+          extraVendors: extraVendorsByDate[row.order_date],
+          vendorQuantity: vendorQuantitiesByDate[row.order_date]?.[vendor] || 0
+        }
         : {}),
       ...(dailyFlavorsByDate[row.order_date] ? {
         dailyFlavorName: dailyFlavorsByDate[row.order_date].name,

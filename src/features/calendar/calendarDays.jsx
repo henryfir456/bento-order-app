@@ -131,18 +131,30 @@ export const renderCalendarDays = ({
         </div>
 
         <div className="my-auto min-w-0">
-          {hasVendor ? (
-            <div className="flex min-w-0 items-center justify-between gap-1">
-              <span
-                className="min-w-0 truncate text-xs font-bold text-gray-700"
-                title={[event.vendor, ...extraVendors.map((extra) => extra.vendor)].join('、')}
-              >
-                {event.vendor}
-                {extraVendors.length > 0 && (
-                  <span className="block truncate text-[10px] font-bold text-emerald-700">
-                    {extraVendors.map((extra) => `＋${extra.vendor}`).join(' ')}
+          {hasVendor && extraVendors.length > 0 ? (
+            // Two or more vendors: each vendor line carries its own portion count.
+            <div className="min-w-0 space-y-0.5" title={[event.vendor, ...extraVendors.map((extra) => extra.vendor)].join('、')}>
+              {[
+                { vendor: event.vendor, quantity: event.vendorQuantity ?? 0, extra: false },
+                ...extraVendors.map((extra) => ({ vendor: extra.vendor, quantity: extra.quantity ?? 0, extra: true }))
+              ].map(({ vendor, quantity, extra }) => (
+                <div key={vendor} className="flex min-w-0 items-center justify-between gap-1">
+                  <span className={`min-w-0 truncate font-bold ${extra ? 'text-[10px] text-emerald-700' : 'text-xs text-gray-700'}`}>
+                    {extra ? `＋${vendor}` : vendor}
                   </span>
-                )}
+                  <span
+                    className="shrink-0 whitespace-nowrap text-[11px] font-medium text-gray-500"
+                    aria-label={`${vendor} 便當數 ${quantity}`}
+                  >
+                    🍱{quantity}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : hasVendor ? (
+            <div className="flex min-w-0 items-center justify-between gap-1">
+              <span className="min-w-0 truncate text-xs font-bold text-gray-700" title={event.vendor}>
+                {event.vendor}
               </span>
               <span
                 className="shrink-0 whitespace-nowrap text-[11px] font-medium text-gray-500"

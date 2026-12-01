@@ -27,6 +27,11 @@
 - Add explicitly labeled, browser-memory-only Vendor and Admin settlement fixtures for local order, partial-transfer, dispute, correction, and reversal UAT; these do not authenticate with LINE or call the Worker or a bank (Issues #123–#125).
 - Add a read-only formal Worker/D1 drift report and make the direct release runner stop when D1 migration state is not in sync; formal deployment remains a direct Wrangler or Cloudflare API action.
 
+## [0.24.3] - 2026-12-01
+
+### Changed
+- On days with more than one vendor, the calendar shows each vendor's own portion count instead of one combined count. Calendar events carry `vendorQuantity` for the primary vendor and `quantity` on each `extraVendors` entry; `totalQuantity` is unchanged.
+
 ## [0.24.2] - 2026-12-01
 
 ### Fixed
