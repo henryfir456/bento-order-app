@@ -27,6 +27,13 @@
 - Add explicitly labeled, browser-memory-only Vendor and Admin settlement fixtures for local order, partial-transfer, dispute, correction, and reversal UAT; these do not authenticate with LINE or call the Worker or a bank (Issues #123–#125).
 - Add a read-only formal Worker/D1 drift report and make the direct release runner stop when D1 migration state is not in sync; formal deployment remains a direct Wrangler or Cloudflare API action.
 
+## [0.24.1] - 2026-12-01
+
+### Changed
+- The automatic midnight 禾拾 opening now targets the fifth following business day instead of the third. When that day already has another vendor, 禾拾 is added as a same-meal extra vendor (close mode B) instead of being skipped; an existing extra row is left unchanged.
+- A like on a day that already has another vendor adds 蔡老師 as a same-meal extra vendor (close mode A). The last unlike removes that like-added extra again, unless an admin added it or it has active orders.
+- The Admin order summary can show one vendor at a time on days with several vendors, with per-vendor portions and amounts.
+
 ## [0.24.0] - 2026-12-01
 
 ### Added

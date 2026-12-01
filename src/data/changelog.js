@@ -11,6 +11,13 @@ export const APP_VERSION = CHANGELOG.find(isFormalRelease)?.version || packageJs
 // CHANGELOG.md is the English developer/release record. Keep user-facing
 // Traditional Chinese copy here so the UI does not render the raw Markdown.
 const UI_CHANGELOG_TRANSLATIONS = Object.freeze({
+  '0.24.1': [
+    { name: '調整', changes: [
+      '禾拾每天凌晨的自動開團改為提前五個工作日；如果那天已經有其他店家（例如蔡老師），會自動「加開」禾拾（前一天 18:00 截止），不再略過。',
+      '按愛心時，如果當天已經有其他店家（例如禾拾），會自動加開蔡老師（當天 10:00 截止）；愛心全部取消且沒人訂蔡老師時，會自動拿掉這個加開。管理員手動加開的不受影響。',
+      '訂單總覽在一天有兩家店家時，可以切換「全部／各店家」查看，並顯示每家的份數與金額。'
+    ] }
+  ],
   '0.24.0': [
     { name: '新增', changes: [
       '同一天可以開兩家店家：管理員在開團管理裡按「加開」，員工點餐時先選一家（每人每天仍是一張訂單）。',

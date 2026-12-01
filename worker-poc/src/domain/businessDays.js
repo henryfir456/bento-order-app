@@ -8,8 +8,9 @@ const isWeekend = (date) => {
 
 const formatDate = (date) => date.toISOString().slice(0, 10);
 
-// The automatic opening runs three business days ahead (was two until v0.23.2).
-export const AUTOMATIC_OPENING_BUSINESS_DAYS_AHEAD = 3;
+// The automatic opening runs five business days ahead (two until v0.23.2,
+// three until v0.24.0).
+export const AUTOMATIC_OPENING_BUSINESS_DAYS_AHEAD = 5;
 
 export const nthFollowingBusinessDay = (dateOnly, count, nonWorkingDates = new Set()) => {
   if (!isDateOnly(dateOnly)) return null;

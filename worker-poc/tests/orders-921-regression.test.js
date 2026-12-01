@@ -67,10 +67,10 @@ const seed921Database = async () => {
     )
   `);
 
-  const opening = await runAutomaticDailyOpening(database, taipeiMidnight('2026-09-16'));
+  const opening = await runAutomaticDailyOpening(database, taipeiMidnight('2026-09-14'));
   assert.deepEqual(opening, {
     status: 'OPENED',
-    businessDate: '2026-09-16',
+    businessDate: '2026-09-14',
     targetDate: '2026-09-21',
     vendor: '禾拾'
   });

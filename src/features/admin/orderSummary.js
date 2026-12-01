@@ -40,7 +40,32 @@ export const duplicateItemLabelKeys = (orders = []) => {
     .map(([key]) => key));
 };
 
-export const formatOrderItemLabel = ({ itemName, vendor, variantKey } = {}) => (
+const orderVendor = (order) => order?.item_vendor || order?.vendor || '';
+
+// Days with several vendors can be viewed one vendor at a time. A filter that
+// no longer matches (e.g. after the date changed) falls back to all vendors.
+export const filterOrdersByVendor = (orders = [], vendorFilter = '') => {
+  const allOrders = Array.isArray(orders) ? orders : [];
+  const vendorNames = [...new Set(allOrders.map(orderVendor).filter(Boolean))];
+  const activeVendor = vendorNames.length > 1 && vendorNames.includes(vendorFilter) ? vendorFilter : '';
+  const vendorTotals = vendorNames.map((vendor) => {
+    const lines = allOrders.filter((order) => orderVendor(order) === vendor);
+    return {
+      vendor,
+      quantity: lines.reduce((sum, order) => sum + Number(order?.quantity || 0), 0),
+      amount: lines.reduce((sum, order) => sum + Number(order?.subtotal || 0), 0)
+    };
+  });
+  return {
+    vendorNames,
+    activeVendor,
+    vendorTotals,
+    visibleOrders: activeVendor ? allOrders.filter((order) => orderVendor(order) === activeVendor) : allOrders,
+    activeTotals: activeVendor ? vendorTotals.find(({ vendor }) => vendor === activeVendor) : null
+  };
+};
+
+export const formatOrderItemLabel =({ itemName, vendor, variantKey } = {}) => (
   `${dishLabel({ name: itemName || '未命名品項', variantKey })}${vendor ? ` · ${vendor}` : ''}`
 );
 

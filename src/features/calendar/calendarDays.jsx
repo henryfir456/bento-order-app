@@ -194,7 +194,7 @@ export const renderCalendarDays = ({
               onClick={(e) => handleToggleLike(e, dateStr)}
               disabled={isViewAsMode || likeMutationInFlight}
               className="flex items-center gap-0.5 text-xs focus:outline-none hover:scale-110 transition-transform disabled:cursor-not-allowed disabled:opacity-50"
-              title="點愛心開蔡老師團"
+              title="點愛心開蔡老師團（當天已有其他店家時會加開）"
             >
               <span>{event?.isUserLiked ? '❤️' : '🤍'}</span>
               <span className={`text-[10px] font-bold ${event?.likeCount > 0 ? 'text-rose-600' : 'text-gray-400'}`}>

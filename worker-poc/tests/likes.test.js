@@ -60,6 +60,51 @@ test('like toggle is actor-bound and opens/closes only the like-created vendor',
   assert.equal(database.get("SELECT vendor FROM calendar_settings WHERE order_date = '2026-09-11'").vendor, 'Vendor A');
 });
 
+test('like on a 禾拾 day adds 蔡老師 as an extra vendor and the last unlike removes it', async () => {
+  const database = databaseWithUsers();
+  database.run(`
+    INSERT INTO calendar_settings (order_date, vendor, mode)
+    VALUES ('2026-09-11', '禾拾', 'B')
+  `);
+  const extraCount = () => database.get(
+    "SELECT COUNT(*) AS count FROM calendar_extra_vendors WHERE order_date = '2026-09-11' AND vendor = '蔡老師'"
+  ).count;
+
+  await call(database, '/api/calendar/2026-09-11/like', { token: 'user-token', lineUserId: 'user-1', displayName: 'User' });
+  assert.equal(extraCount(), 1);
+  assert.deepEqual({ ...database.get(
+    "SELECT mode, updated_by_user_id FROM calendar_extra_vendors WHERE order_date = '2026-09-11'"
+  ) }, { mode: 'A', updated_by_user_id: null });
+  assert.equal(database.get("SELECT vendor FROM calendar_settings WHERE order_date = '2026-09-11'").vendor, '禾拾');
+
+  await call(database, '/api/calendar/2026-09-11/like', { token: 'user-2-token', lineUserId: 'user-2', displayName: 'User 2' });
+  await call(database, '/api/calendar/2026-09-11/like', { token: 'user-token', lineUserId: 'user-1', displayName: 'User' });
+  assert.equal(extraCount(), 1, 'another like still holds the extra vendor');
+
+  await call(database, '/api/calendar/2026-09-11/like', { token: 'user-2-token', lineUserId: 'user-2', displayName: 'User 2' });
+  assert.equal(extraCount(), 0);
+  assert.equal(database.get("SELECT vendor FROM calendar_settings WHERE order_date = '2026-09-11'").vendor, '禾拾');
+});
+
+test('unlike never removes an admin-added extra 蔡老師', async () => {
+  const database = databaseWithUsers();
+  const adminId = database.get("SELECT user_id FROM users WHERE line_user_id = 'admin-1'").user_id;
+  database.run(`
+    INSERT INTO calendar_settings (order_date, vendor, mode)
+    VALUES ('2026-09-11', '禾拾', 'B')
+  `);
+  database.run(`
+    INSERT INTO calendar_extra_vendors (order_date, vendor, mode, updated_by_user_id)
+    VALUES ('2026-09-11', '蔡老師', 'A', ?)
+  `, adminId);
+
+  await call(database, '/api/calendar/2026-09-11/like', { token: 'user-token', lineUserId: 'user-1', displayName: 'User' });
+  await call(database, '/api/calendar/2026-09-11/like', { token: 'user-token', lineUserId: 'user-1', displayName: 'User' });
+  assert.equal(database.get(
+    "SELECT COUNT(*) AS count FROM calendar_extra_vendors WHERE order_date = '2026-09-11' AND vendor = '蔡老師'"
+  ).count, 1);
+});
+
 test('View As cannot redirect the like mutation', async () => {
   const database = databaseWithUsers();
   const result = await call(

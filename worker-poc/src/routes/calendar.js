@@ -77,6 +77,33 @@ export const toggleLike = async (database, identity, orderDate, clock = new Date
       updated_by_user_id = NULL,
       updated_at = excluded.updated_at
   `, [orderDate, occurredAt, occurredAt, orderDate, orderDate, ...currentIdentity.params]);
+  // A like on a day another vendor already holds adds 蔡老師 as a same-meal
+  // extra vendor (system-added: updated_by_user_id stays NULL).
+  const autoAddExtra = prepareStatement(database, `
+    INSERT INTO calendar_extra_vendors (
+      order_date, vendor, mode, updated_by_user_id, created_at, updated_at
+    )
+    SELECT ?, '蔡老師', 'A', NULL, ?, ?
+    WHERE EXISTS (SELECT 1 FROM likes WHERE order_date = ?)
+      AND EXISTS (
+        SELECT 1 FROM calendar_settings
+        WHERE order_date = ? AND length(trim(vendor)) > 0 AND vendor <> '蔡老師'
+      )
+      AND ${currentIdentity.sql}
+    ON CONFLICT(order_date, vendor) DO NOTHING
+  `, [orderDate, occurredAt, occurredAt, orderDate, orderDate, ...currentIdentity.params]);
+  // The last unlike removes a like-added extra 蔡老師 again, unless an admin
+  // added it or someone already ordered from it.
+  const autoRemoveExtra = prepareStatement(database, `
+    DELETE FROM calendar_extra_vendors
+    WHERE order_date = ? AND vendor = '蔡老師' AND updated_by_user_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM likes WHERE order_date = ?)
+      AND NOT EXISTS (
+        SELECT 1 FROM orders
+        WHERE order_date = ? AND vendor = '蔡老師' AND status = 'ACTIVE'
+      )
+      AND ${currentIdentity.sql}
+  `, [orderDate, orderDate, orderDate, ...currentIdentity.params]);
   const autoClose = prepareStatement(database, `
     UPDATE calendar_settings
     SET vendor = '', mode = 'A', vendor_source = 'LIKE_DEFAULT',
@@ -90,7 +117,9 @@ export const toggleLike = async (database, identity, orderDate, clock = new Date
       )
       AND ${currentIdentity.sql}
   `, [occurredAt, orderDate, orderDate, orderDate, orderDate, ...currentIdentity.params]);
-  const results = await runMutationBatch(database, [assertIdentity, toggle, add, autoOpen, autoClose]);
+  const results = await runMutationBatch(database, [
+    assertIdentity, toggle, add, autoOpen, autoAddExtra, autoRemoveExtra, autoClose
+  ]);
   const identityChanges = Number(results[0]?.meta?.changes ?? results[0]?.changes ?? 0);
   if (identityChanges !== 1) throw conflict('IDENTITY_SESSION_STALE');
   const state = await database.prepare(`
