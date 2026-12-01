@@ -274,7 +274,22 @@ function useUserNotifications({ api, enabled, userKey }) {
     } catch { /* stays unread; retried on next open */ }
   }, [api]);
 
-  return { ...state, reload, markRead };
+  // Opening the bell marks every notification read; the badge clears at once.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const markAllRead = useCallback(async () => {
+    if (stateRef.current.unreadCount <= 0) return;
+    const readAt = new Date().toISOString();
+    setState((current) => ({
+      notifications: current.notifications.map((item) => (item.readAt ? item : { ...item, readAt })),
+      unreadCount: 0
+    }));
+    try {
+      await api.markAllNotificationsRead();
+    } catch { /* stays unread on the server; retried on next open */ }
+  }, [api]);
+
+  return { ...state, reload, markRead, markAllRead };
 }
 
 export default function App() {
@@ -1411,6 +1426,12 @@ export default function App() {
       && !viewAsUser?.userId,
     userKey: `${authUser?.userId || ''}:${authMode || ''}`
   });
+
+  // Opening the bell counts as having seen every system notification.
+  useEffect(() => {
+    if (showAnnouncementModal) void userNotifications.markAllRead();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showAnnouncementModal]);
 
   const lineFriendStatus = useLineFriendship({
     api: apiClient,

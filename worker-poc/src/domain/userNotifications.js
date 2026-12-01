@@ -80,6 +80,17 @@ export const markUserNotificationRead = async (database, identity, notificationI
   return { success: true, notificationId, readAt };
 };
 
+// Opening the bell counts as having seen every notification.
+export const markAllUserNotificationsRead = async (database, identity, now = new Date()) => {
+  assertCanReadNotifications(identity);
+  const readAt = resolveClock(now).toISOString();
+  const result = await database.prepare(`
+    UPDATE user_notifications SET read_at = ?
+    WHERE user_id = ? AND read_at IS NULL
+  `).bind(readAt, identity.actor.userId).run();
+  return { success: true, readAt, updated: Number(result?.meta?.changes ?? result?.changes ?? 0) };
+};
+
 // Vendor principals (ACTIVE) whose membership is on a vendor with this name.
 export const vendorPrincipalsForName = async (database, vendorName) => {
   const candidates = compatibilityVendorCandidates(vendorName);

@@ -236,6 +236,8 @@ export const createMockGasApi = ({ mockUser, storage } = {}) => {
       return jsonResponse({ success: true, settings: state.reminderSettings, schedule: state.reminderSchedule, hasLineBinding: true });
     }
 
+    if (action === 'markAllNotificationsRead') return jsonResponse({ success: true, updated: 0 });
+
     if (action === 'markNotificationRead') return errorResponse('NOTIFICATION_NOT_FOUND', 404);
 
     if (['markAnnouncementRead', 'dismissAnnouncementAutoPopup'].includes(action)) {

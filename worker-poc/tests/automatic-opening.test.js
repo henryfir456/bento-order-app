@@ -36,11 +36,11 @@ test('holiday-aware business-day calculation skips observed holidays', () => {
 test('scheduled time is converted to the explicit Taipei calendar date', () => {
   assert.deepEqual(
     scheduledBusinessDates(new Date('2026-09-07T15:59:59.999Z')),
-    { businessDate: '2026-09-07', targetDate: '2026-09-09' }
+    { businessDate: '2026-09-07', targetDate: '2026-09-10' }
   );
   assert.deepEqual(
     scheduledBusinessDates(new Date('2026-09-07T16:00:00.000Z')),
-    { businessDate: '2026-09-08', targetDate: '2026-09-10' }
+    { businessDate: '2026-09-08', targetDate: '2026-09-11' }
   );
 });
 
@@ -72,20 +72,20 @@ test('missing target group creates canonical 禾拾 exactly once with mode B', a
   assert.deepEqual(first, {
     status: 'OPENED',
     businessDate: '2026-09-14',
-    targetDate: '2026-09-16',
+    targetDate: '2026-09-17',
     vendor: '禾拾'
   });
   assert.deepEqual(second, {
     status: 'SKIP_ALREADY_OPEN',
     businessDate: '2026-09-14',
-    targetDate: '2026-09-16',
+    targetDate: '2026-09-17',
     vendor: '禾拾'
   });
   assert.equal(database.get(
-    "SELECT COUNT(*) AS count FROM calendar_settings WHERE order_date = '2026-09-16'"
+    "SELECT COUNT(*) AS count FROM calendar_settings WHERE order_date = '2026-09-17'"
   ).count, 1);
   assert.deepEqual({ ...database.get(
-    "SELECT vendor, mode, vendor_source, updated_by_user_id, updated_by_auth_mode FROM calendar_settings WHERE order_date = '2026-09-16'"
+    "SELECT vendor, mode, vendor_source, updated_by_user_id, updated_by_auth_mode FROM calendar_settings WHERE order_date = '2026-09-17'"
   ) }, {
     vendor: '禾拾',
     mode: 'B',
@@ -108,18 +108,18 @@ test('automatic opening skips an official Taiwan observed holiday', async () => 
   assert.equal(database.get('SELECT COUNT(*) AS count FROM calendar_settings').count, 0);
 });
 
-test('automatic opening skips official holidays while calculating the second following business day', async () => {
+test('automatic opening skips official holidays while calculating the third following business day', async () => {
   const database = new SqliteD1();
   const result = await runAutomaticDailyOpening(database, taipeiMidnight('2026-10-07'));
 
   assert.deepEqual(result, {
     status: 'OPENED',
     businessDate: '2026-10-07',
-    targetDate: '2026-10-12',
+    targetDate: '2026-10-13',
     vendor: '禾拾'
   });
   assert.equal(database.get(
-    "SELECT vendor FROM calendar_settings WHERE order_date = '2026-10-12'"
+    "SELECT vendor FROM calendar_settings WHERE order_date = '2026-10-13'"
   ).vendor, '禾拾');
   assert.equal(database.get(
     "SELECT COUNT(*) AS count FROM calendar_settings WHERE order_date = '2026-10-09'"
@@ -144,7 +144,7 @@ test('Cai Teacher holiday wording is a fail-closed fallback for auto opening', a
   const result = await runAutomaticDailyOpening(database, taipeiMidnight('2026-10-29'));
 
   assert.equal(result.status, 'OPENED');
-  assert.equal(result.targetDate, '2026-11-03');
+  assert.equal(result.targetDate, '2026-11-04');
   assert.equal(database.get(
     "SELECT COUNT(*) AS count FROM calendar_settings WHERE order_date = '2026-11-02'"
   ).count, 0);
@@ -154,7 +154,7 @@ test('existing manual assignment is never overwritten', async () => {
   const database = new SqliteD1();
   database.run(`
     INSERT INTO calendar_settings (order_date, vendor, mode)
-    VALUES ('2026-09-16', 'Manual Vendor', 'A')
+    VALUES ('2026-09-17', 'Manual Vendor', 'A')
   `);
 
   const result = await runAutomaticDailyOpening(database, taipeiMidnight('2026-09-14'));
@@ -162,11 +162,11 @@ test('existing manual assignment is never overwritten', async () => {
   assert.deepEqual(result, {
     status: 'SKIP_ALREADY_OPEN',
     businessDate: '2026-09-14',
-    targetDate: '2026-09-16',
+    targetDate: '2026-09-17',
     vendor: 'Manual Vendor'
   });
   assert.deepEqual({ ...database.get(
-    "SELECT vendor, mode, vendor_source FROM calendar_settings WHERE order_date = '2026-09-16'"
+    "SELECT vendor, mode, vendor_source FROM calendar_settings WHERE order_date = '2026-09-17'"
   ) }, { vendor: 'Manual Vendor', mode: 'A', vendor_source: 'CONFIGURED' });
 });
 
@@ -174,17 +174,17 @@ test('a blank setting is filled atomically without creating a second row', async
   const database = new SqliteD1();
   database.run(`
     INSERT INTO calendar_settings (order_date, vendor, mode, vendor_source)
-    VALUES ('2026-09-16', '', 'A', 'LIKE_DEFAULT')
+    VALUES ('2026-09-17', '', 'A', 'LIKE_DEFAULT')
   `);
 
   const result = await runAutomaticDailyOpening(database, taipeiMidnight('2026-09-14'));
 
   assert.equal(result.status, 'OPENED');
   assert.equal(database.get(
-    "SELECT COUNT(*) AS count FROM calendar_settings WHERE order_date = '2026-09-16'"
+    "SELECT COUNT(*) AS count FROM calendar_settings WHERE order_date = '2026-09-17'"
   ).count, 1);
   assert.deepEqual({ ...database.get(
-    "SELECT vendor, mode, vendor_source FROM calendar_settings WHERE order_date = '2026-09-16'"
+    "SELECT vendor, mode, vendor_source FROM calendar_settings WHERE order_date = '2026-09-17'"
   ) }, { vendor: '禾拾', mode: 'B', vendor_source: 'CONFIGURED' });
 });
 
@@ -200,10 +200,10 @@ test('concurrent scheduled invocations create only one group', async () => {
     ['OPENED', 'SKIP_ALREADY_OPEN']
   );
   assert.equal(database.get(
-    "SELECT COUNT(*) AS count FROM calendar_settings WHERE order_date = '2026-09-16'"
+    "SELECT COUNT(*) AS count FROM calendar_settings WHERE order_date = '2026-09-17'"
   ).count, 1);
   assert.equal(database.get(
-    "SELECT vendor FROM calendar_settings WHERE order_date = '2026-09-16'"
+    "SELECT vendor FROM calendar_settings WHERE order_date = '2026-09-17'"
   ).vendor, '禾拾');
 });
 
@@ -264,7 +264,7 @@ test('scheduled handler logs structured automatic-opening outcomes', async () =>
     source: 'automatic_daily_cron',
     status: 'OPENED',
     businessDate: '2026-09-14',
-    targetDate: '2026-09-16',
+    targetDate: '2026-09-17',
     vendor: '禾拾'
   });
 });

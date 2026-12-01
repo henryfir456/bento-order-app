@@ -17,7 +17,7 @@ export const runAutomaticDailyOpening = async (database, scheduledTime) => {
   const nonWorkingDates = await loadNonWorkingDates(
     database,
     businessDate,
-    addDays(businessDate, 31)
+    addDays(businessDate, 45)
   );
   const { targetDate } = scheduledBusinessDates(scheduledTime, nonWorkingDates);
   if (!targetDate) {

@@ -8,14 +8,17 @@ const isWeekend = (date) => {
 
 const formatDate = (date) => date.toISOString().slice(0, 10);
 
-export const secondFollowingBusinessDay = (dateOnly, nonWorkingDates = new Set()) => {
+// The automatic opening runs three business days ahead (was two until v0.23.2).
+export const AUTOMATIC_OPENING_BUSINESS_DAYS_AHEAD = 3;
+
+export const nthFollowingBusinessDay = (dateOnly, count, nonWorkingDates = new Set()) => {
   if (!isDateOnly(dateOnly)) return null;
   const [year, month, day] = dateOnly.split('-').map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
   if (isWeekend(date) || nonWorkingDates.has(dateOnly)) return null;
 
   let followingBusinessDays = 0;
-  while (followingBusinessDays < 2) {
+  while (followingBusinessDays < count) {
     date.setUTCDate(date.getUTCDate() + 1);
     const nextDate = formatDate(date);
     if (!isWeekend(date) && !nonWorkingDates.has(nextDate)) followingBusinessDays += 1;
@@ -23,11 +26,15 @@ export const secondFollowingBusinessDay = (dateOnly, nonWorkingDates = new Set()
   return formatDate(date);
 };
 
+export const secondFollowingBusinessDay = (dateOnly, nonWorkingDates = new Set()) => (
+  nthFollowingBusinessDay(dateOnly, 2, nonWorkingDates)
+);
+
 export const scheduledBusinessDates = (scheduledTime, nonWorkingDates = new Set()) => {
   const businessDate = getTaipeiDate(resolveClock(scheduledTime));
   return {
     businessDate,
-    targetDate: secondFollowingBusinessDay(businessDate, nonWorkingDates)
+    targetDate: nthFollowingBusinessDay(businessDate, AUTOMATIC_OPENING_BUSINESS_DAYS_AHEAD, nonWorkingDates)
   };
 };
 
