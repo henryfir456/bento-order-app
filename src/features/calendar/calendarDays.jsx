@@ -132,25 +132,33 @@ export const renderCalendarDays = ({
 
         <div className="my-auto min-w-0">
           {hasVendor ? (
+            <>
             <div className="flex min-w-0 items-center justify-between gap-1">
               <span
                 className="min-w-0 truncate text-xs font-bold text-gray-700"
                 title={[event.vendor, ...extraVendors.map((extra) => extra.vendor)].join('、')}
               >
                 {event.vendor}
-                {extraVendors.length > 0 && (
-                  <span className="block truncate text-[10px] font-bold text-emerald-700">
-                    {extraVendors.map((extra) => `＋${extra.vendor}`).join(' ')}
-                  </span>
-                )}
               </span>
               <span
                 className="shrink-0 whitespace-nowrap text-[11px] font-medium text-gray-500"
-                aria-label={`便當總數 ${event.totalQuantity ?? 0}`}
+                aria-label={`${extraVendors.length ? `${event.vendor} 便當數` : '便當總數'} ${extraVendors.length ? (event.primaryQuantity ?? 0) : (event.totalQuantity ?? 0)}`}
               >
-                🍱{event.totalQuantity ?? 0}
+                🍱{extraVendors.length ? (event.primaryQuantity ?? 0) : (event.totalQuantity ?? 0)}
               </span>
             </div>
+            {extraVendors.map((extra) => (
+              <div key={extra.vendor} className="flex min-w-0 items-center justify-between gap-1">
+                <span className="min-w-0 truncate text-[10px] font-bold text-emerald-700">＋{extra.vendor}</span>
+                <span
+                  className="shrink-0 whitespace-nowrap text-[11px] font-medium text-gray-500"
+                  aria-label={`${extra.vendor} 便當數 ${extra.totalQuantity ?? 0}`}
+                >
+                  🍱{extra.totalQuantity ?? 0}
+                </span>
+              </div>
+            ))}
+            </>
           ) : (
             <div className="text-[10px] text-gray-400 font-normal">未開團</div>
           )}

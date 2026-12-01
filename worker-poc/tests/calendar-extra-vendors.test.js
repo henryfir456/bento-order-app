@@ -253,3 +253,16 @@ test('withdrawing the last like of a like-opened 蔡老師 day hands the day to 
   assert.deepEqual({ ...database.get('SELECT vendor, mode FROM calendar_settings WHERE order_date = ?', date) }, { vendor: '禾拾', mode: 'B' });
   assert.deepEqual(extraRows(database, date), []);
 });
+
+test('calendar shows each vendor its own portion count', async () => {
+  const database = seedTwoVendors();
+  await addExtra(database, { vendor: 'Vendor B', mode: 'B' });
+  const early = new Date('2026-09-07T05:00:00.000Z');
+  await order(database, { vendor: 'Vendor B', items: [{ menu_item_id: 'menu-vb', quantity: 2 }] }, 'b', early);
+  await order(database, { vendor: 'Vendor A', items: [{ menu_item_id: 'menu-a', quantity: 3 }] }, 'a', early, userProfile('user-2', 'token-user-2'));
+  const calendar = await callOrderRoute(database, '/api/calendar', { method: 'GET' }, userProfile());
+  const event = calendar.body.events?.[ORDER_DATE] || calendar.body[ORDER_DATE];
+  assert.equal(event.totalQuantity, 5);
+  assert.equal(event.primaryQuantity, 3);
+  assert.equal(event.extraVendors[0].totalQuantity, 2);
+});

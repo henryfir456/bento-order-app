@@ -11,6 +11,11 @@ export const APP_VERSION = CHANGELOG.find(isFormalRelease)?.version || packageJs
 // CHANGELOG.md is the English developer/release record. Keep user-facing
 // Traditional Chinese copy here so the UI does not render the raw Markdown.
 const UI_CHANGELOG_TRANSLATIONS = Object.freeze({
+  '0.24.3': [
+    { name: '調整', changes: [
+      '同一天開兩家時，月曆上每家各自顯示便當數量。'
+    ] }
+  ],
   '0.24.2': [
     { name: '修正', changes: [
       '禾拾自動開團改成提前 5 個工作日時，中間的日子也會補開，不會漏掉。'

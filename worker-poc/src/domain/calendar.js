@@ -429,10 +429,15 @@ ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?'
     ORDER BY flavor.service_date ASC
   `).all();
   const extraVendorsResult = await database.prepare(`
-    SELECT order_date, vendor, mode
-    FROM calendar_day_vendors
-    WHERE is_primary = 0
-    ORDER BY order_date ASC, vendor ASC
+    SELECT d.order_date, d.vendor, d.mode,
+      (SELECT COALESCE(SUM(oi.quantity), 0)
+       FROM orders o
+       JOIN order_items oi ON oi.order_id = o.order_id
+       WHERE o.order_date = d.order_date AND o.vendor = d.vendor
+         AND o.status <> 'CANCELLED') AS total_quantity
+    FROM calendar_day_vendors d
+    WHERE d.is_primary = 0
+    ORDER BY d.order_date ASC, d.vendor ASC
   `).all();
   const extraVendorsByDate = rowsFrom(extraVendorsResult).reduce((byDate, row) => {
     const mode = effectiveMode(row);
@@ -441,7 +446,8 @@ ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?'
       vendor: normalizeMenuVendor(row.vendor),
       mode,
       deadline: info?.deadline || null,
-      isExpired: Boolean(info?.isExpired)
+      isExpired: Boolean(info?.isExpired),
+      totalQuantity: Number(row.total_quantity || 0)
     });
     return byDate;
   }, {});
@@ -492,7 +498,12 @@ ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?'
       lunarLabel: null,
       totalQuantity: orderQuantitiesByDate[row.order_date] || 0,
       ...(vendor && extraVendorsByDate[row.order_date]
-        ? { extraVendors: extraVendorsByDate[row.order_date] }
+        ? {
+          extraVendors: extraVendorsByDate[row.order_date],
+          // Portions of the main vendor alone; totalQuantity stays the day's total.
+          primaryQuantity: Math.max(0, (orderQuantitiesByDate[row.order_date] || 0)
+            - extraVendorsByDate[row.order_date].reduce((sum, extra) => sum + extra.totalQuantity, 0))
+        }
         : {}),
       ...(dailyFlavorsByDate[row.order_date] ? {
         dailyFlavorName: dailyFlavorsByDate[row.order_date].name,
