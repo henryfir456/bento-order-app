@@ -74,7 +74,7 @@ test('missing target group creates canonical 禾拾 exactly once with mode B', a
     businessDate: '2026-09-14',
     targetDate: '2026-09-21',
     vendor: '禾拾',
-    backfilledDate: '2026-09-18'
+    backfilledDates: ['2026-09-17', '2026-09-18']
   });
   assert.deepEqual(second, {
     status: 'SKIP_ALREADY_OPEN',
@@ -118,7 +118,7 @@ test('automatic opening skips official holidays while calculating the fifth foll
     businessDate: '2026-10-07',
     targetDate: '2026-10-15',
     vendor: '禾拾',
-    backfilledDate: '2026-10-14'
+    backfilledDates: ['2026-10-13', '2026-10-14']
   });
   assert.equal(database.get(
     "SELECT vendor FROM calendar_settings WHERE order_date = '2026-10-15'"
@@ -168,7 +168,7 @@ test('a day already open with another vendor keeps it and gets 禾拾 as a secon
     targetDate: '2026-09-21',
     vendor: '禾拾',
     primaryVendor: '蔡老師',
-    backfilledDate: '2026-09-18'
+    backfilledDates: ['2026-09-17', '2026-09-18']
   });
   assert.equal(again.status, 'SKIP_ALREADY_OPEN');
   assert.deepEqual({ ...database.get(
@@ -188,7 +188,7 @@ test('the backfilled day before the target is never reopened once anyone touched
 
   const result = await runAutomaticDailyOpening(database, taipeiMidnight('2026-09-14'));
 
-  assert.equal(result.backfilledDate, undefined);
+  assert.deepEqual(result.backfilledDates, ['2026-09-17']);
   assert.equal(database.get(
     "SELECT vendor FROM calendar_settings WHERE order_date = '2026-09-18'"
   ).vendor, '');
@@ -290,7 +290,7 @@ test('scheduled handler logs structured automatic-opening outcomes', async () =>
     businessDate: '2026-09-14',
     targetDate: '2026-09-21',
     vendor: '禾拾',
-    backfilledDate: '2026-09-18'
+    backfilledDates: ['2026-09-17', '2026-09-18']
   });
 });
 
@@ -390,4 +390,19 @@ test('formal Wrangler config schedules the Worker at Taipei midnight', () => {
     '0,30,50 1,9 * * *',
     '30 0 15 6-12 *'
   ]);
+});
+
+test('switching from 3 to 5 business days ahead leaves no unopened gap', async () => {
+  const database = new SqliteD1();
+  // The last 3-days-ahead run (12/1) opened 12/4.
+  database.run(`
+    INSERT INTO calendar_settings (order_date, vendor, mode)
+    VALUES ('2026-12-04', '禾拾', 'B')
+  `);
+  const result = await runAutomaticDailyOpening(database, taipeiMidnight('2026-12-02'));
+  assert.equal(result.targetDate, '2026-12-09');
+  assert.deepEqual(result.backfilledDates, ['2026-12-07', '2026-12-08']);
+  const next = await runAutomaticDailyOpening(database, taipeiMidnight('2026-12-03'));
+  assert.equal(next.targetDate, '2026-12-10');
+  assert.equal(next.backfilledDates, undefined);
 });

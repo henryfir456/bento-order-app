@@ -79,18 +79,21 @@ export const runAutomaticDailyOpening = async (database, scheduledTime) => {
 
   const result = await openHeShi(database, targetDate, scheduledTime);
 
-  // The lead time grew from 3 to 5 business days (v0.24.1); the day just
-  // before the target is filled too, but only if nobody has touched it yet,
-  // so an Admin's "不開團" is never undone.
-  const previousDate = nthFollowingBusinessDay(
-    businessDate,
-    AUTOMATIC_OPENING_BUSINESS_DAYS_AHEAD - 1,
-    nonWorkingDates
-  );
-  const untouched = previousDate && !(await database.prepare(`
-    SELECT 1 AS found FROM calendar_settings WHERE order_date = ?
-  `).bind(previousDate).first());
-  const backfill = untouched ? await openHeShi(database, previousDate, scheduledTime) : null;
+  // The lead time grew from 3 to 5 business days (v0.24.1). The two business
+  // days before the target are filled too, but only when nobody has set
+  // anything on them, so an Admin's "不開團" is never undone. (Nearer days are
+  // left alone: a mode B group there would already be closed.)
+  const backfilledDates = [];
+  for (const offset of [AUTOMATIC_OPENING_BUSINESS_DAYS_AHEAD - 2, AUTOMATIC_OPENING_BUSINESS_DAYS_AHEAD - 1]) {
+    const date = nthFollowingBusinessDay(businessDate, offset, nonWorkingDates);
+    if (!date) continue;
+    const touched = await database.prepare(`
+      SELECT 1 AS found FROM calendar_settings WHERE order_date = ?
+    `).bind(date).first();
+    if (touched) continue;
+    const backfill = await openHeShi(database, date, scheduledTime);
+    if (backfill.status === 'OPENED') backfilledDates.push(date);
+  }
 
   return {
     status: result.status,
@@ -98,6 +101,6 @@ export const runAutomaticDailyOpening = async (database, scheduledTime) => {
     targetDate,
     vendor: result.vendor,
     ...(result.primaryVendor ? { primaryVendor: result.primaryVendor } : {}),
-    ...(backfill?.status === 'OPENED' ? { backfilledDate: previousDate } : {})
+    ...(backfilledDates.length ? { backfilledDates } : {})
   };
 };

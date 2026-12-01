@@ -73,7 +73,7 @@ const seed921Database = async () => {
     businessDate: '2026-09-14',
     targetDate: '2026-09-21',
     vendor: '禾拾',
-    backfilledDate: '2026-09-18'
+    backfilledDates: ['2026-09-17', '2026-09-18']
   });
   return database;
 };
