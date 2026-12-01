@@ -77,6 +77,56 @@ export const toggleLike = async (database, identity, orderDate, clock = new Date
       updated_by_user_id = NULL,
       updated_at = excluded.updated_at
   `, [orderDate, occurredAt, occurredAt, orderDate, orderDate, ...currentIdentity.params]);
+  // A day already open with another vendor (e.g. 禾拾) gets 蔡老師 added as a
+  // second vendor for the same meal instead.
+  const autoOpenExtra = prepareStatement(database, `
+    INSERT OR IGNORE INTO calendar_extra_vendors (
+      order_date, vendor, mode, updated_by_user_id, created_at, updated_at
+    )
+    SELECT ?, '蔡老師', 'A', NULL, ?, ?
+    WHERE EXISTS (SELECT 1 FROM likes WHERE order_date = ?)
+      AND EXISTS (
+        SELECT 1 FROM calendar_settings
+        WHERE order_date = ? AND length(trim(vendor)) > 0 AND vendor <> '蔡老師'
+      )
+      AND ${currentIdentity.sql}
+  `, [orderDate, occurredAt, occurredAt, orderDate, orderDate, ...currentIdentity.params]);
+  const noCaiTeacherDemand = `
+      NOT EXISTS (SELECT 1 FROM likes WHERE order_date = ?)
+      AND NOT EXISTS (
+        SELECT 1 FROM orders
+        WHERE order_date = ? AND vendor = '蔡老師' AND status = 'ACTIVE'
+      )`;
+  // Last like withdrawn: drop a like-opened 蔡老師 second vendor.
+  const autoCloseExtra = prepareStatement(database, `
+    DELETE FROM calendar_extra_vendors
+    WHERE order_date = ? AND vendor = '蔡老師' AND updated_by_user_id IS NULL
+      AND ${noCaiTeacherDemand}
+      AND ${currentIdentity.sql}
+  `, [orderDate, orderDate, orderDate, ...currentIdentity.params]);
+  // ...or, when 蔡老師 is the day's main vendor and another vendor was added,
+  // that other vendor becomes the main one.
+  const promoteExtra = prepareStatement(database, `
+    UPDATE calendar_settings
+    SET vendor = (
+          SELECT e.vendor FROM calendar_extra_vendors e
+          WHERE e.order_date = calendar_settings.order_date ORDER BY e.vendor LIMIT 1
+        ),
+        mode = (
+          SELECT e.mode FROM calendar_extra_vendors e
+          WHERE e.order_date = calendar_settings.order_date ORDER BY e.vendor LIMIT 1
+        ),
+        vendor_source = 'CONFIGURED', updated_by_user_id = NULL, updated_at = ?
+    WHERE order_date = ? AND vendor = '蔡老師'
+      AND EXISTS (SELECT 1 FROM calendar_extra_vendors WHERE order_date = ?)
+      AND ${noCaiTeacherDemand}
+      AND ${currentIdentity.sql}
+  `, [occurredAt, orderDate, orderDate, orderDate, orderDate, ...currentIdentity.params]);
+  const promotedCleanup = prepareStatement(database, `
+    DELETE FROM calendar_extra_vendors
+    WHERE order_date = ?
+      AND vendor = (SELECT vendor FROM calendar_settings WHERE order_date = ?)
+  `, [orderDate, orderDate]);
   const autoClose = prepareStatement(database, `
     UPDATE calendar_settings
     SET vendor = '', mode = 'A', vendor_source = 'LIKE_DEFAULT',
@@ -90,7 +140,10 @@ export const toggleLike = async (database, identity, orderDate, clock = new Date
       )
       AND ${currentIdentity.sql}
   `, [occurredAt, orderDate, orderDate, orderDate, orderDate, ...currentIdentity.params]);
-  const results = await runMutationBatch(database, [assertIdentity, toggle, add, autoOpen, autoClose]);
+  const results = await runMutationBatch(database, [
+    assertIdentity, toggle, add, autoOpen, autoOpenExtra,
+    autoCloseExtra, promoteExtra, promotedCleanup, autoClose
+  ]);
   const identityChanges = Number(results[0]?.meta?.changes ?? results[0]?.changes ?? 0);
   if (identityChanges !== 1) throw conflict('IDENTITY_SESSION_STALE');
   const state = await database.prepare(`
