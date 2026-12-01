@@ -21,8 +21,8 @@ export default function AnnouncementInbox({
   const selected = announcements.find((announcement) => announcement.id === selectedId) || null;
   const [tab, setTab] = useState('');
   const unreadNotifications = notifications.filter((item) => !item.readAt).length;
-  // Opens on 通知 unless only 公告 has unread items.
-  const activeTab = tab || (unreadNotifications === 0 && unreadCount > 0 ? 'announcements' : 'notifications');
+  // Opening the bell marks notifications read, so land on 通知 unless it is empty and 公告 has unread items.
+  const activeTab = tab || (notifications.length === 0 && unreadCount > 0 ? 'announcements' : 'notifications');
 
   const formatTime = (value) => {
     const date = new Date(value);

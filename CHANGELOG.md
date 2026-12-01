@@ -27,6 +27,13 @@
 - Add explicitly labeled, browser-memory-only Vendor and Admin settlement fixtures for local order, partial-transfer, dispute, correction, and reversal UAT; these do not authenticate with LINE or call the Worker or a bank (Issues #123–#125).
 - Add a read-only formal Worker/D1 drift report and make the direct release runner stop when D1 migration state is not in sync; formal deployment remains a direct Wrangler or Cloudflare API action.
 
+## [0.23.2] - 2026-12-01
+
+### Changed
+- Opening the bell marks every system notification read at once (`POST /api/me/notifications/read-all`); announcements keep their per-item read state.
+- The new-announcement popup now starts with "do not show again" ticked.
+- The automatic midnight opening of 禾拾 groups now targets the third following business day instead of the second.
+
 ## [0.23.1] - 2026-11-26
 
 ### Changed

@@ -195,3 +195,28 @@ test('notifications older than 14 days are hidden from the list and purged', asy
   const left = database.database.prepare('SELECT notification_id FROM user_notifications').all();
   assert.deepEqual(left.map((row) => row.notification_id), ['ntf-new']);
 });
+
+test('read-all marks only the caller\'s notifications read', async () => {
+  const database = seedOrderDatabase({ balance: 100 });
+  const now = new Date('2026-09-08T02:30:00.000Z');
+  const insert = (id, userId) => database.run(`
+    INSERT INTO user_notifications (notification_id, user_id, kind, title, body, dedupe_key, created_at)
+    VALUES (?, ?, 'GROUP_CANCELLED', 't', 'b', ?, ?)
+  `, id, userId, `k-${id}`, now.toISOString());
+  insert('n1', 'user-1');
+  insert('n2', 'user-1');
+  insert('n3', 'user-2');
+  const buyer = userProfile('user-1', 'token-user-1');
+  assert.equal((await notificationsFor(database, buyer, now)).body.unreadCount, 2);
+
+  const response = await handleFormalRequest(
+    request('/api/me/notifications/read-all', { method: 'POST', token: buyer.token, body: {} }),
+    { DB: database },
+    { fetchImpl: profileFetch(buyer), now }
+  );
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).updated, 2);
+  assert.equal((await notificationsFor(database, buyer, now)).body.unreadCount, 0);
+  const other = userProfile('user-2', 'token-user-2');
+  assert.equal((await notificationsFor(database, other, now)).body.unreadCount, 1);
+});

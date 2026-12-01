@@ -258,6 +258,17 @@ const createGasOperations = ({ gasApi, authClient }) => ({
       'Bell notifications are available through the formal Worker API.'
     );
   },
+  markAllNotificationsRead: () => {
+    if (authClient?.isMock) return gasApi.post({
+      action: 'markAllNotificationsRead',
+      accessToken: readToken(authClient, 'markAllNotificationsRead')
+    });
+    throw new ApiContractGapError(
+      'NOTIFICATIONS_UNSUPPORTED_TRANSPORT',
+      'markAllNotificationsRead',
+      'Bell notifications are available through the formal Worker API.'
+    );
+  },
   markAnnouncementRead: ({ announcementId } = {}) => {
     if (authClient?.isMock) return gasApi.post({
       action: 'markAnnouncementRead',
@@ -648,6 +659,9 @@ const createWorkerOperations = ({ workerRequest }) => ({
     'markNotificationRead',
     'POST',
     `/api/me/notifications/${encodeURIComponent(String(notificationId || '').trim())}/read`
+  ),
+  markAllNotificationsRead: () => workerRequest(
+    'markAllNotificationsRead', 'POST', '/api/me/notifications/read-all'
   ),
   markAnnouncementRead: ({ announcementId } = {}) => workerRequest(
     'markAnnouncementRead',

@@ -11,6 +11,13 @@ export const APP_VERSION = CHANGELOG.find(isFormalRelease)?.version || packageJs
 // CHANGELOG.md is the English developer/release record. Keep user-facing
 // Traditional Chinese copy here so the UI does not render the raw Markdown.
 const UI_CHANGELOG_TRANSLATIONS = Object.freeze({
+  '0.23.2': [
+    { name: '調整', changes: [
+      '點開小鈴鐺查看後，系統通知會一次全部標為已讀，未讀數字立即清除；公告仍依各則是否讀過計算。',
+      '新公告第一次跳出時，「不再自動顯示此公告」預設為勾選。',
+      '禾拾每天凌晨的自動開團再提前一天：現在會開「第三個工作日」的團（原本是第二個）。'
+    ] }
+  ],
   '0.23.1': [
     { name: '調整', changes: [
       'ProxyAdmin 在當日截止後，也可以新增、修改與取消自己的訂單；其他角色仍依原本截止時間，過去的日期仍不可改。'

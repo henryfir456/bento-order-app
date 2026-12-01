@@ -9,7 +9,7 @@ export default function AnnouncementPopup({
   onClose,
   onDismiss
 }) {
-  const [dontShowAgain, setDontShowAgain] = useState(false);
+  const [dontShowAgain, setDontShowAgain] = useState(true);
   if (!announcement) return null;
   return (
     <Modal
