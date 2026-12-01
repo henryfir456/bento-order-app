@@ -27,6 +27,13 @@
 - Add explicitly labeled, browser-memory-only Vendor and Admin settlement fixtures for local order, partial-transfer, dispute, correction, and reversal UAT; these do not authenticate with LINE or call the Worker or a bank (Issues #123–#125).
 - Add a read-only formal Worker/D1 drift report and make the direct release runner stop when D1 migration state is not in sync; formal deployment remains a direct Wrangler or Cloudflare API action.
 
+## [0.24.0] - 2026-12-01
+
+### Added
+- A day can offer more than one vendor for the same meal. Admin adds an extra vendor for a date that already has a primary vendor (`PUT /api/admin/calendar/{date}/extra-vendor`, removal via `DELETE ...?vendor=`, refused while that vendor has active orders). Each vendor keeps its own close mode (A: same day 10:00, B: day before 18:00).
+- Employees still place one order per day and pick the vendor: `/api/order-page?vendor=` and the order body's `vendor`. Switching vendor replaces the existing order (refunded) only while the old vendor's deadline is still open. Calendar events carry `extraVendors`.
+- Migration 0039 adds `calendar_extra_vendors` and the `calendar_day_vendors` view (additive; existing days and orders unchanged). Close notices, reminders, auto reimbursement and vendor group reads now go per vendor; cancelling a whole day also closes and refunds the extra vendors.
+
 ## [0.23.2] - 2026-12-01
 
 ### Changed

@@ -158,10 +158,14 @@ export const sendOrderReminders = async (database, env, scheduledTime, mode, {
   const orderDate = addDays(getTaipeiDate(now), plan.dayOffset);
   // Without a token nothing can be sent, so leave no log rows that would block a later retry.
   if (!env?.LINE_MESSAGING_CHANNEL_ACCESS_TOKEN) return { status: 'SKIP_NO_TOKEN', mode, reminded: 0 };
-  const setting = await database.prepare(`
-    SELECT vendor FROM calendar_settings
-    WHERE order_date = ? AND mode = ? AND length(trim(vendor)) > 0
-  `).bind(orderDate, mode).first();
+  const groupRows = rowsFrom(await database.prepare(`
+    SELECT vendor FROM calendar_day_vendors
+    WHERE order_date = ? AND mode = ?
+    ORDER BY is_primary DESC, vendor ASC
+  `).bind(orderDate, mode).all());
+  const setting = groupRows.length
+    ? { vendor: groupRows.map((row) => row.vendor).join('、') }
+    : null;
   if (!setting) return { status: 'SKIP_NO_GROUP', orderDate, mode, reminded: 0 };
 
   const candidates = rowsFrom(await database.prepare(`

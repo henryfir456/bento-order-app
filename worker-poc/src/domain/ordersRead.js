@@ -1,5 +1,6 @@
 import { getTaipeiDate, isDateOnly } from './deadlines.js';
 import { HISTORICAL_MENU_ITEM_CODE_ALIASES } from './menu.js';
+import { normalizeMenuVendor } from './menuVendors.js';
 import {
   REVIEWED_IDENTITY_COLUMNS,
   createEffectiveOrderItemNameResolver,
@@ -105,6 +106,7 @@ export const getReadableOrder = async (
   `).bind(order.order_id).all();
   return {
     orderId: order.order_id,
+    vendor: normalizeMenuVendor(order.vendor),
     note: order.note || '',
     status: order.status,
     readOnly: order.status === 'COMPLETED',

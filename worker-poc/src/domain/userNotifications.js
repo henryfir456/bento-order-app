@@ -122,10 +122,30 @@ export const addDays = (dateOnly, days) => {
   return date.toISOString().slice(0, 10);
 };
 
+// Orders that belong to `vendorName`'s group on their day. Orders whose
+// vendor matches no vendor open that day (e.g. the Admin renamed the day's
+// vendor after people ordered) count toward the day's primary vendor.
+const vendorOrderFilter = async (database, orderDate, vendorName) => {
+  const candidates = compatibilityVendorCandidates(vendorName);
+  const primary = await database.prepare(`
+    SELECT vendor FROM calendar_settings WHERE order_date = ?
+  `).bind(orderDate).first();
+  const isPrimary = candidates.includes(String(primary?.vendor || '').trim()) ? 1 : 0;
+  return {
+    sql: `(o.vendor IN (${candidates.map(() => '?').join(', ')})
+      OR (? = 1 AND NOT EXISTS (
+        SELECT 1 FROM calendar_day_vendors open_vendor
+        WHERE open_vendor.order_date = o.order_date AND open_vendor.vendor = o.vendor
+      )))`,
+    params: [...candidates, isPrimary]
+  };
+};
+
 const VARIANT_LABELS = { HALF: '半飯', PLUS: '加量' };
 
 // "品名 × 份數" lines for the day's active orders, largest first.
-const vendorClosedItemLines = async (database, orderDate) => {
+const vendorClosedItemLines = async (database, orderDate, vendorName) => {
+  const filter = await vendorOrderFilter(database, orderDate, vendorName);
   const result = await database.prepare(`
     SELECT oi.item_name_snapshot AS name, COALESCE(mi.variant_key, '') AS variant_key,
       SUM(oi.quantity) AS quantity
@@ -133,9 +153,10 @@ const vendorClosedItemLines = async (database, orderDate) => {
     JOIN order_items oi ON oi.order_id = o.order_id
     LEFT JOIN menu_items mi ON mi.menu_item_id = oi.menu_item_id
     WHERE o.order_date = ? AND o.status = 'ACTIVE'
+      AND ${filter.sql}
     GROUP BY oi.item_name_snapshot, COALESCE(mi.variant_key, '')
     ORDER BY quantity DESC, name
-  `).bind(orderDate).all();
+  `).bind(orderDate, ...filter.params).all();
   return rowsFrom(result).map((row) => {
     const variant = VARIANT_LABELS[String(row.variant_key).trim().toUpperCase()] || '';
     const name = variant && !row.name.includes(variant) ? `${row.name}（${variant}）` : row.name;
@@ -155,8 +176,8 @@ export const upcomingGroupLines = async (database, orderDate, vendorName) => {
   const nonWorking = await loadNonWorkingDates(database, rangeStart, rangeEnd);
   const candidates = compatibilityVendorCandidates(vendorName);
   const rows = rowsFrom(await database.prepare(`
-    SELECT order_date, vendor FROM calendar_settings
-    WHERE order_date BETWEEN ? AND ? AND length(trim(vendor)) > 0
+    SELECT order_date, vendor FROM calendar_day_vendors
+    WHERE order_date BETWEEN ? AND ?
   `).bind(rangeStart, rangeEnd).all());
   const ownDates = new Set();
   const otherDates = new Set();
@@ -175,6 +196,23 @@ export const upcomingGroupLines = async (database, orderDate, vendorName) => {
   return lines;
 };
 
+// Active order and portion totals of one vendor's group on a day.
+const vendorDayTotals = async (database, orderDate, vendorName) => {
+  const filter = await vendorOrderFilter(database, orderDate, vendorName);
+  const totals = await database.prepare(`
+    SELECT COUNT(DISTINCT o.order_id) AS order_count,
+      COALESCE(SUM(oi.quantity), 0) AS portions
+    FROM orders o
+    LEFT JOIN order_items oi ON oi.order_id = o.order_id
+    WHERE o.order_date = ? AND o.status = 'ACTIVE'
+      AND ${filter.sql}
+  `).bind(orderDate, ...filter.params).first();
+  return {
+    orderCount: Number(totals?.order_count || 0),
+    portions: Number(totals?.portions || 0)
+  };
+};
+
 // 18:00 Taipei cron: tomorrow's mode-B group has just closed. Tell each vendor
 // principal of the assigned vendor how many orders and portions came in, through
 // the bell and (unless they opted out) a LINE push.
@@ -183,44 +221,59 @@ export const notifyVendorsOrderClosed = async (database, env, scheduledTime, {
 } = {}) => {
   const now = resolveClock(scheduledTime);
   const orderDate = addDays(getTaipeiDate(now), 1);
-  const setting = await database.prepare(`
-    SELECT vendor FROM calendar_settings
-    WHERE order_date = ? AND mode = 'B' AND length(trim(vendor)) > 0
-  `).bind(orderDate).first();
-  if (!setting) return { status: 'SKIP_NO_GROUP', orderDate, notified: 0 };
-
-  const vendorPrincipals = await vendorPrincipalsForName(database, setting.vendor);
+  const settings = rowsFrom(await database.prepare(`
+    SELECT vendor FROM calendar_day_vendors
+    WHERE order_date = ? AND mode = 'B'
+    ORDER BY is_primary DESC, vendor ASC
+  `).bind(orderDate).all());
+  if (!settings.length) return { status: 'SKIP_NO_GROUP', orderDate, notified: 0 };
   // Admin/ProxyAdmin who ticked the opt-in get the same message (bell + LINE).
-  const vendorUserIds = new Set(vendorPrincipals.map((principal) => principal.userId));
-  const adminSubscribers = rowsFrom(await database.prepare(`
+  const adminRows = rowsFrom(await database.prepare(`
     SELECT u.user_id, u.line_user_id
     FROM user_reminder_prefs p
     JOIN users u ON u.user_id = p.user_id
     WHERE p.mode = 'ADMIN_VENDOR_CLOSE' AND p.enabled = 1
       AND u.active = 1 AND u.role IN ('Admin', 'ProxyAdmin')
-  `).all())
+  `).all());
+  const groups = [];
+  for (const setting of settings) {
+    groups.push(await notifyOneVendorClosed(database, env, now, orderDate, setting.vendor, adminRows, {
+      fetchImpl,
+      // The first (primary) vendor keeps the original dedupe key, so a cron
+      // retried across this release does not notify twice.
+      dedupeVendor: groups.length ? setting.vendor : '',
+      multiVendor: settings.length > 1
+    }));
+  }
+  if (groups.length === 1) return groups[0];
+  return {
+    status: groups.some((group) => group.status === 'NOTIFIED') ? 'NOTIFIED' : groups[0].status,
+    orderDate,
+    notified: groups.reduce((sum, group) => sum + group.notified, 0),
+    groups
+  };
+};
+
+const notifyOneVendorClosed = async (database, env, now, orderDate, vendorName, adminRows, {
+  fetchImpl, dedupeVendor, multiVendor
+}) => {
+  const vendorPrincipals = await vendorPrincipalsForName(database, vendorName);
+  const vendorUserIds = new Set(vendorPrincipals.map((principal) => principal.userId));
+  const adminSubscribers = adminRows
     .filter((row) => !vendorUserIds.has(row.user_id))
     .map((row) => ({ userId: row.user_id, lineUserId: row.line_user_id || null, lineEnabled: true }));
   const principals = [...vendorPrincipals, ...adminSubscribers];
-  if (!principals.length) return { status: 'SKIP_NO_VENDOR_PRINCIPAL', orderDate, notified: 0 };
+  if (!principals.length) return { status: 'SKIP_NO_VENDOR_PRINCIPAL', orderDate, vendor: vendorName, notified: 0 };
 
-  const totals = await database.prepare(`
-    SELECT COUNT(DISTINCT o.order_id) AS order_count,
-      COALESCE(SUM(oi.quantity), 0) AS portions
-    FROM orders o
-    LEFT JOIN order_items oi ON oi.order_id = o.order_id
-    WHERE o.order_date = ? AND o.status = 'ACTIVE'
-  `).bind(orderDate).first();
-  const orderCount = Number(totals?.order_count || 0);
-  const portions = Number(totals?.portions || 0);
+  const { orderCount, portions } = await vendorDayTotals(database, orderDate, vendorName);
   const label = orderDate.replace(/-/g, '/');
-  const items = orderCount > 0 ? await vendorClosedItemLines(database, orderDate) : [];
+  const items = orderCount > 0 ? await vendorClosedItemLines(database, orderDate, vendorName) : [];
   const orderPart = orderCount > 0
     ? `${label} 已收單，共 ${orderCount} 筆訂單、${portions} 份餐點：\n${items.join('\n')}`
     : `${label} 已收單，這一天沒有訂單。`;
   let upcoming = [];
   try {
-    upcoming = await upcomingGroupLines(database, orderDate, setting.vendor);
+    upcoming = await upcomingGroupLines(database, orderDate, vendorName);
   } catch {
     upcoming = [];
   }
@@ -228,13 +281,16 @@ export const notifyVendorsOrderClosed = async (database, env, scheduledTime, {
     ? `${orderPart}\n\n接下來三次日期：\n${upcoming.join('\n')}`
     : orderPart;
   const occurredAt = now.toISOString();
+  const keyPrefix = dedupeVendor
+    ? `VENDOR_ORDER_CLOSED:${orderDate}:${dedupeVendor}`
+    : `VENDOR_ORDER_CLOSED:${orderDate}`;
   const results = await database.batch(principals.map((principal) => notificationStatement(database, {
     userId: principal.userId,
     kind: 'VENDOR_ORDER_CLOSED',
     title: '已收單通知',
-    body,
+    body: multiVendor ? `${vendorName}：${body}` : body,
     refDate: orderDate,
-    dedupeKey: `VENDOR_ORDER_CLOSED:${orderDate}:${principal.userId}`,
+    dedupeKey: `${keyPrefix}:${principal.userId}`,
     occurredAt
   })));
   // A retried cron run only pushes to principals whose bell row is new.
@@ -245,11 +301,11 @@ export const notifyVendorsOrderClosed = async (database, env, scheduledTime, {
     .filter(Boolean);
   let push;
   try {
-    push = await pushLineText(env, fetchImpl, lineUserIds, `【便當】${setting.vendor} ${body}`);
+    push = await pushLineText(env, fetchImpl, lineUserIds, `【便當】${vendorName} ${body}`);
   } catch (error) {
     push = { status: 'LINE_PUSH_ERROR', error: error?.name || 'Error', sent: 0 };
   }
-  return { status: 'NOTIFIED', orderDate, notified: principals.length, orderCount, portions, push };
+  return { status: 'NOTIFIED', orderDate, vendor: vendorName, notified: principals.length, orderCount, portions, push };
 };
 
 const LATE_ORDER_VENDOR = '蔡老師';
@@ -283,7 +339,7 @@ export const notifyAdminsLateGroupClosed = async (database, env, scheduledTime, 
   const now = resolveClock(scheduledTime);
   const orderDate = getTaipeiDate(now);
   const setting = await database.prepare(`
-    SELECT vendor FROM calendar_settings
+    SELECT vendor FROM calendar_day_vendors
     WHERE order_date = ? AND mode = 'A' AND vendor = ?
   `).bind(orderDate, LATE_ORDER_VENDOR).first();
   if (!setting) return { status: 'SKIP_NO_GROUP', orderDate, notified: 0 };
@@ -299,15 +355,7 @@ export const notifyAdminsLateGroupClosed = async (database, env, scheduledTime, 
   `).all());
   if (!recipients.length) return { status: 'SKIP_NO_RECIPIENT', orderDate, notified: 0 };
 
-  const totals = await database.prepare(`
-    SELECT COUNT(DISTINCT o.order_id) AS order_count,
-      COALESCE(SUM(oi.quantity), 0) AS portions
-    FROM orders o
-    LEFT JOIN order_items oi ON oi.order_id = o.order_id
-    WHERE o.order_date = ? AND o.status = 'ACTIVE'
-  `).bind(orderDate).first();
-  const orderCount = Number(totals?.order_count || 0);
-  const portions = Number(totals?.portions || 0);
+  const { orderCount, portions } = await vendorDayTotals(database, orderDate, LATE_ORDER_VENDOR);
   const label = orderDate.replace(/-/g, '/');
   const body = orderCount > 0
     ? `${label} 蔡老師已於 10:00 結單，共 ${orderCount} 筆訂單、${portions} 份餐點。`

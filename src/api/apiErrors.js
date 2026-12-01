@@ -68,6 +68,10 @@ export const formatApiErrorDiagnostic = (error) => {
 
 const businessMessages = Object.freeze({
   DEADLINE_CLOSED: '已過截止時間，請重新整理訂單狀態後再試。',
+  ORDER_VENDOR_NOT_OPEN: '這家今天沒有開團，請重新整理後再選擇店家。',
+  CALENDAR_EXTRA_VENDOR_HAS_ORDERS: '這家已經有人訂了，無法移除。',
+  CALENDAR_PRIMARY_VENDOR_REQUIRED: '請先設定當天的主要店家，再加開其他店家。',
+  CALENDAR_VENDOR_ALREADY_OPEN: '這家已經是當天的店家。',
   DELEGATED_ORDER_DATE_NOT_ELIGIBLE: 'ProxyAdmin 代點餐僅可選擇今天或未來已開團且尚未截止的日期。',
   IDEMPOTENCY_CONFLICT: '請求內容已變更，請重新確認後再試。',
   IDEMPOTENCY_IN_PROGRESS: '請求仍在處理中，請稍候再試。',

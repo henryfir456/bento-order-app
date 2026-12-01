@@ -38,7 +38,7 @@ test('employee entry remains a normal-user entry and explicit LINE entry is sele
 test('ProxyAdmin delegated date selection is bounded in the UI and Worker guard', () => {
   const app = require('./helpers/app-source.cjs').readAppSource();
   const authorization = read('worker-poc/src/domain/orderAuthorization.js');
-  const selectBlock = app.match(/const handleSelectDate = async \(dateStr\) => \{[\s\S]*?\n  \};/)?.[0] || '';
+  const selectBlock = app.match(/const handleSelectDate = async \(dateStr[^)]*\) => \{[\s\S]*?\n  \};/)?.[0] || '';
 
   assert.match(selectBlock, /delegatedOrderUser/);
   assert.match(selectBlock, /authUser\?\.role === 'ProxyAdmin'/);

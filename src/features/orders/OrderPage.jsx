@@ -9,6 +9,9 @@ export default function OrderPage({
   onPreviousDate,
   onNextDate,
   setting,
+  dayVendorOptions = [],
+  otherVendorOrder = '',
+  onSelectVendor,
   isExpired,
   deadlineAt,
   cutoffPassed,
@@ -88,6 +91,40 @@ export default function OrderPage({
                 )}
               </div>
             </div>
+
+            {dayVendorOptions.length > 1 && (
+              <div className="bg-white p-3 rounded-2xl shadow-sm border border-emerald-900/10 space-y-2">
+                <h3 className="font-bold text-sm text-[#2C4A3E]">今天有 {dayVendorOptions.length} 家可選（每人選一家）</h3>
+                <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="選擇店家">
+                  {dayVendorOptions.map((option) => {
+                    const active = option.vendor === setting?.vendor;
+                    const optionDeadline = option.isExpired
+                      ? '已截止'
+                      : option.mode === 'B' ? '前一天 18:00 截止' : '當天 10:00 截止';
+                    return (
+                      <button
+                        key={option.vendor}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => !active && onSelectVendor?.(option.vendor)}
+                        className={`min-w-0 rounded-xl border px-3 py-2 text-left transition ${active
+                          ? 'border-[#2C4A3E] bg-emerald-50 ring-1 ring-[#2C4A3E]'
+                          : 'border-emerald-900/10 bg-white hover:bg-emerald-50'}`}
+                      >
+                        <span className="block truncate text-sm font-bold text-[#2C4A3E]">{option.vendor}</span>
+                        <span className={`block text-xs ${option.isExpired ? 'text-slate-400' : 'text-slate-600'}`}>{optionDeadline}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {otherVendorOrder && (
+                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    你目前已訂「{otherVendorOrder}」。在這裡送出會改訂「{setting?.vendor}」，原訂單會自動取消並退款。
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="bg-white p-4 rounded-2xl shadow-sm border border-emerald-900/10 space-y-3">
               <h3 className="font-bold text-sm text-[#2C4A3E]">我的訂購設定</h3>

@@ -407,7 +407,7 @@ export const runAutoReimbursement = async (database, scheduledTime) => {
     return { status: 'SKIP_DISABLED', orderDate };
   }
   const group = await database.prepare(`
-    SELECT vendor FROM calendar_settings WHERE order_date = ? AND mode = 'A' AND vendor = ?
+    SELECT vendor FROM calendar_day_vendors WHERE order_date = ? AND mode = 'A' AND vendor = ?
   `).bind(orderDate, AUTO_VENDOR).first();
   if (!group) return { status: 'SKIP_NO_GROUP', orderDate };
   const requester = await database.prepare(`

@@ -376,6 +376,8 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState(null);
   const [activeOrderId, setActiveOrderId] = useState('');
   const [setting, setSetting] = useState(null);
+  const [dayVendorOptions, setDayVendorOptions] = useState([]);
+  const [otherVendorOrder, setOtherVendorOrder] = useState('');
   const [deadline, setDeadline] = useState(null);
   const [menu, setMenu] = useState([]);
   const [dailyFlavor, setDailyFlavor] = useState(null);
@@ -495,6 +497,7 @@ export default function App() {
   const [adminManageMode, setAdminManageMode] = useState(false);
   const [selectedAdminDate, setSelectedAdminDate] = useState(null);
   const [adminVendorChoice, setAdminVendorChoice] = useState('蔡老師');
+  const [adminExtraVendorChoice, setAdminExtraVendorChoice] = useState('');
   const [specialAdminDate, setSpecialAdminDate] = useState(formatDateInput(new Date()));
   const [specialAdminVendorChoice, setSpecialAdminVendorChoice] = useState('蔡老師');
 
@@ -2618,7 +2621,7 @@ export default function App() {
     }
   };
 
-  const handleSelectDate = async (dateStr) => {
+  const handleSelectDate = async (dateStr, { vendor: requestedVendor = '' } = {}) => {
     if (authState !== AUTH_STATES.REGISTERED || !authUserId) {
       await showPopup({ icon: 'warning', title: '無法訂餐', text: authError || '目前無法驗證 LINE 身份' });
       return;
@@ -2671,13 +2674,25 @@ export default function App() {
         targetDate: dateStr,
         userId: authUserId,
         viewAsUserId: apiClient.transport === 'worker' ? viewAsUser?.userId : null,
-        targetUserId: apiClient.transport === 'worker' ? delegatedOrderUser?.userId : null
+        targetUserId: apiClient.transport === 'worker' ? delegatedOrderUser?.userId : null,
+        ...(apiClient.transport === 'worker' && requestedVendor ? { vendor: requestedVendor } : {})
       });
       const data = await res.json();
       if (data.success && data.myOrder && Array.isArray(data.myOrder.items)) {
         const workerOrderMode = apiClient.transport === 'worker';
+        const dayVendors = workerOrderMode && Array.isArray(data.vendorOptions) ? data.vendorOptions : [];
+        // Looking at another vendor than the one already ordered from: start
+        // empty; sending replaces the existing order (refunded first).
+        const otherVendorOrder = Boolean(
+          data.myOrder.orderId
+          && data.myOrder.vendor
+          && data.setting?.vendor
+          && data.myOrder.vendor !== data.setting.vendor
+        );
+        setDayVendorOptions(dayVendors);
+        setOtherVendorOrder(otherVendorOrder ? data.myOrder.vendor : '');
         const orderMap = {};
-        data.myOrder.items.forEach(item => {
+        (otherVendorOrder ? [] : data.myOrder.items).forEach(item => {
           const selectionId = workerOrderMode
             ? getWorkerSelectionKey(item)
             : item.item_id;
@@ -2691,7 +2706,7 @@ export default function App() {
         setDailyFlavor(workerOrderMode ? (data.dailyFlavor || null) : null);
         setImageLoadErrors({});
         setOrderItems(orderMap);
-        setActiveOrderSnapshot(buildExistingOrderSubmission({
+        setActiveOrderSnapshot(otherVendorOrder ? null : buildExistingOrderSubmission({
           order: data.myOrder,
           selectedDate: dateStr,
           vendor: data.setting?.vendor || '',
@@ -2706,8 +2721,8 @@ export default function App() {
           setDelegatedOrderUser(prev => prev ? { ...prev, ...data.targetUser } : prev);
           setFloor(data.targetUser.defaultFloor || data.targetUser.floor || floor);
         }
-        setActiveOrderId(data.myOrder.orderId || '');
-        setHasExistingOrder(data.myOrder.items.length > 0);
+        setActiveOrderId(otherVendorOrder ? '' : (data.myOrder.orderId || ''));
+        setHasExistingOrder(!otherVendorOrder && data.myOrder.items.length > 0);
         setActiveOrderReadOnly(Boolean(data.myOrder.readOnly || data.myOrder.status === 'COMPLETED'));
         setOrderNote(data.myOrder.note || '');
         setViewMode('order');
@@ -2780,6 +2795,43 @@ export default function App() {
 
   const handleAdminSaveVendor = () => saveAdminVendor(selectedAdminDate, adminVendorChoice);
 
+  // Same meal, second vendor: employees pick one of the day's vendors.
+  const changeAdminExtraVendor = async (dateStr, vendor, { remove = false } = {}) => {
+    if (!dateStr || !vendor || apiClient.transport !== 'worker') return;
+    if (!(await guardWrite('月曆設定'))) return;
+    if (remove) {
+      const confirmation = await Swal.fire({
+        icon: 'question',
+        title: `移除 ${vendor}？`,
+        text: '若已有人訂這家，需先取消那些訂單才能移除。',
+        showCancelButton: true,
+        confirmButtonText: '移除',
+        cancelButtonText: '返回',
+        confirmButtonColor: '#be123c',
+        customClass: { popup: 'rounded-3xl', confirmButton: 'rounded-xl', cancelButton: 'rounded-xl' }
+      });
+      if (!confirmation.isConfirmed) return;
+    }
+    setLoading(true);
+    try {
+      const res = remove
+        ? await apiClient.removeCalendarExtraVendor({ dateStr, vendor })
+        : await apiClient.setCalendarExtraVendor({ dateStr, vendor });
+      const data = await res.json();
+      if (data.success) {
+        setAdminExtraVendorChoice('');
+        void showToast({ icon: 'success', title: remove ? `已移除 ${vendor}` : `已加開 ${vendor}` });
+        fetchCalendarEvents();
+      } else {
+        await showPopup({ icon: 'error', title: '更新失敗', text: data.message || '更新失敗' });
+      }
+    } catch (err) {
+      await showPopup({ icon: 'error', title: '更新失敗', text: getApiErrorPresentation(err, '更新開團設定').message });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleToggleAdminManage = () => {
     if (!can('manageCalendar') || viewAsUser) return;
     const nextMode = !adminManageMode;
@@ -2845,6 +2897,7 @@ export default function App() {
         ? getStableClientRequestKey(orderSubmitRequestRef, 'order', {
           targetDate: orderSubmission.targetDate,
           targetUserId: delegatedOrderUser?.userId || null,
+          vendor: dayVendorOptions.length > 1 ? (setting?.vendor || null) : null,
           pickupFloor: orderSubmission.pickupFloor,
           items: orderSubmission.items.map(({ item_id, quantity }) => ({ item_id, quantity })),
           note: orderSubmission.note.trim()
@@ -2861,6 +2914,9 @@ export default function App() {
           note: orderSubmission.note,
           ...(workerOrderMutation && delegatedOrderUser?.userId
             ? { targetUserId: delegatedOrderUser.userId }
+            : {}),
+          ...(workerOrderMutation && dayVendorOptions.length > 1 && setting?.vendor
+            ? { vendor: setting.vendor }
             : {}),
           ...(workerOrderMutation ? { idempotencyKey: requestKey } : {})
         });
@@ -3968,6 +4024,9 @@ export default function App() {
             onPreviousDate={() => previousOrderDate && handleSelectDate(previousOrderDate)}
             onNextDate={() => nextOrderDate && handleSelectDate(nextOrderDate)}
             setting={setting}
+            dayVendorOptions={dayVendorOptions}
+            otherVendorOrder={otherVendorOrder}
+            onSelectVendor={(vendor) => handleSelectDate(selectedDate, { vendor })}
             isExpired={isOrderExpired}
             deadlineAt={deadline?.deadline || null}
             cutoffPassed={isExpired && !isOrderExpired}
@@ -4566,6 +4625,55 @@ export default function App() {
                   <option value="">不開團</option>
                 </select>
               </div>
+              {apiClient.transport === 'worker' && calendarEvents[selectedAdminDate]?.vendor && (() => {
+                const dayEvent = calendarEvents[selectedAdminDate];
+                const extras = Array.isArray(dayEvent.extraVendors) ? dayEvent.extraVendors : [];
+                const taken = new Set([normalizeVendorName(dayEvent.vendor), ...extras.map((extra) => normalizeVendorName(extra.vendor))]);
+                const choices = vendorOptions.filter((vendor) => !taken.has(normalizeVendorName(vendor)));
+                return (
+                  <div className="border-t border-gray-100 pt-3 space-y-2">
+                    <label className="block text-gray-600 font-bold text-sm">同一餐加開其他店家</label>
+                    <p className="text-gray-500">員工每人選一家；各店家依自己的截止時間收單。</p>
+                    {extras.map((extra) => (
+                      <div key={extra.vendor} className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-50 px-3 py-2">
+                        <span className="min-w-0 truncate font-bold text-[#2C4A3E]">
+                          ＋{extra.vendor}
+                          <span className="ml-1 font-normal text-gray-500">{extra.mode === 'B' ? '前一天 18:00 截止' : '當天 10:00 截止'}</span>
+                        </span>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => changeAdminExtraVendor(selectedAdminDate, extra.vendor, { remove: true })}
+                          className="shrink-0 rounded-xl px-2 py-1 font-bold text-rose-700 hover:bg-rose-50 disabled:text-gray-300"
+                        >
+                          移除
+                        </button>
+                      </div>
+                    ))}
+                    {choices.length > 0 && (
+                      <div className="flex gap-2">
+                        <select
+                          value={adminExtraVendorChoice}
+                          onChange={(e) => setAdminExtraVendorChoice(e.target.value)}
+                          aria-label="加開店家"
+                          className="min-w-0 flex-1 border border-gray-200 rounded-2xl p-3 bg-gray-50 text-sm focus:outline-emerald-600"
+                        >
+                          <option value="">選擇店家</option>
+                          {choices.map((vendor) => <option key={vendor} value={vendor}>{vendor}</option>)}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!adminExtraVendorChoice || loading}
+                          onClick={() => changeAdminExtraVendor(selectedAdminDate, adminExtraVendorChoice)}
+                          className="shrink-0 rounded-2xl bg-emerald-700 px-3 text-sm font-bold text-white hover:bg-emerald-800 disabled:bg-gray-300"
+                        >
+                          加開
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="flex gap-3 pt-2">

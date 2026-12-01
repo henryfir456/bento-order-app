@@ -11,6 +11,13 @@ export const APP_VERSION = CHANGELOG.find(isFormalRelease)?.version || packageJs
 // CHANGELOG.md is the English developer/release record. Keep user-facing
 // Traditional Chinese copy here so the UI does not render the raw Markdown.
 const UI_CHANGELOG_TRANSLATIONS = Object.freeze({
+  '0.24.0': [
+    { name: '新增', changes: [
+      '同一天可以開兩家店家：管理員在開團管理裡按「加開」，員工點餐時先選一家（每人每天仍是一張訂單）。',
+      '兩家可以有不同的截止時間，例如蔡老師當天 10:00、禾拾前一天 18:00；換店家會自動取消原訂單並退款，但原店家已截止時不能換。',
+      '月曆上會顯示加開的店家，結單通知與訂餐提醒也會依店家分開。'
+    ] }
+  ],
   '0.23.2': [
     { name: '調整', changes: [
       '點開小鈴鐺查看後，系統通知會一次全部標為已讀，未讀數字立即清除；公告仍依各則是否讀過計算。',

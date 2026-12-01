@@ -126,7 +126,7 @@ const calendarModesForMonth = async (database, vendorName, bounds) => {
   const vendorNames = compatibilityVendorCandidates(vendorName);
   const placeholders = vendorNames.map(() => '?').join(', ');
   const result = await database.prepare(`
-    SELECT order_date, mode FROM calendar_settings
+    SELECT order_date, mode FROM calendar_day_vendors
     WHERE order_date >= ? AND order_date < ? AND vendor IN (${placeholders})
     ORDER BY order_date, CASE WHEN vendor = ? THEN 0 ELSE 1 END
   `).bind(bounds.start, bounds.end, ...vendorNames, vendorNames[0]).all();
