@@ -27,6 +27,11 @@
 - Add explicitly labeled, browser-memory-only Vendor and Admin settlement fixtures for local order, partial-transfer, dispute, correction, and reversal UAT; these do not authenticate with LINE or call the Worker or a bank (Issues #123–#125).
 - Add a read-only formal Worker/D1 drift report and make the direct release runner stop when D1 migration state is not in sync; formal deployment remains a direct Wrangler or Cloudflare API action.
 
+## [0.24.2] - 2026-12-01
+
+### Fixed
+- Switching the automatic 禾拾 opening from 3 to 5 business days ahead no longer skips a day: the two business days before the target are filled when nobody has set anything on them yet.
+
 ## [0.24.1] - 2026-12-01
 
 ### Changed
