@@ -144,7 +144,7 @@ export const renderCalendarDays = ({
                 className="shrink-0 whitespace-nowrap text-[11px] font-medium text-gray-500"
                 aria-label={`${extraVendors.length ? `${event.vendor} 便當數` : '便當總數'} ${extraVendors.length ? (event.primaryQuantity ?? 0) : (event.totalQuantity ?? 0)}`}
               >
-                🍱{extraVendors.length ? (event.primaryQuantity ?? 0) : (event.totalQuantity ?? 0)}
+                {extraVendors.length ? <>🍱{event.primaryQuantity ?? 0}</> : <>🍱{event.totalQuantity ?? 0}</>}
               </span>
             </div>
             {extraVendors.map((extra) => (

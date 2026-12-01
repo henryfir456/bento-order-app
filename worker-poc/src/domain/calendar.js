@@ -410,12 +410,12 @@ export const getCalendarEvents = async (
     ORDER BY order_date ASC
   `).all();
   const orderQuantitiesResult = await database.prepare(`
-    SELECT o.order_date, SUM(oi.quantity) AS total_quantity
+    SELECT o.order_date, o.vendor, SUM(oi.quantity) AS total_quantity
     FROM orders o
     JOIN order_items oi ON oi.order_id = o.order_id
     WHERE o.status <> 'CANCELLED'
 ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?' : ''}
-    GROUP BY o.order_date
+    GROUP BY o.order_date, o.vendor
     ORDER BY o.order_date ASC
   `).bind(...[fromDate, toDate].filter(Boolean)).all();
   const dailyFlavorsResult = await database.prepare(`
@@ -429,16 +429,16 @@ ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?'
     ORDER BY flavor.service_date ASC
   `).all();
   const extraVendorsResult = await database.prepare(`
-    SELECT d.order_date, d.vendor, d.mode,
-      (SELECT COALESCE(SUM(oi.quantity), 0)
-       FROM orders o
-       JOIN order_items oi ON oi.order_id = o.order_id
-       WHERE o.order_date = d.order_date AND o.vendor = d.vendor
-         AND o.status <> 'CANCELLED') AS total_quantity
-    FROM calendar_day_vendors d
-    WHERE d.is_primary = 0
-    ORDER BY d.order_date ASC, d.vendor ASC
+    SELECT order_date, vendor, mode
+    FROM calendar_day_vendors
+    WHERE is_primary = 0
+    ORDER BY order_date ASC, vendor ASC
   `).all();
+  // Portions per day and per day + stored vendor name (one aggregate query).
+  const vendorQuantities = new Map();
+  for (const row of rowsFrom(orderQuantitiesResult)) {
+    vendorQuantities.set(`${row.order_date}\u0000${row.vendor}`, Number(row.total_quantity || 0));
+  }
   const extraVendorsByDate = rowsFrom(extraVendorsResult).reduce((byDate, row) => {
     const mode = effectiveMode(row);
     const info = deadlineInfo(row.order_date, mode, now);
@@ -447,7 +447,7 @@ ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?'
       mode,
       deadline: info?.deadline || null,
       isExpired: Boolean(info?.isExpired),
-      totalQuantity: Number(row.total_quantity || 0)
+      totalQuantity: vendorQuantities.get(`${row.order_date}\u0000${row.vendor}`) || 0
     });
     return byDate;
   }, {});
@@ -461,7 +461,7 @@ ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?'
     : { results: [] };
   const likeRows = rowsFrom(likesResult);
   const orderQuantitiesByDate = rowsFrom(orderQuantitiesResult).reduce((totals, row) => {
-    totals[row.order_date] = Number(row.total_quantity || 0);
+    totals[row.order_date] = (totals[row.order_date] || 0) + Number(row.total_quantity || 0);
     return totals;
   }, {});
   const dailyFlavorsByDate = rowsFrom(dailyFlavorsResult).reduce((flavors, row) => {
