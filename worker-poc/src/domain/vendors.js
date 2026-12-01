@@ -77,9 +77,8 @@ const readRecentGroups = async (database, name, now) => {
   const placeholders = candidates.map(() => '?').join(', ');
   const result = await database.prepare(`
     SELECT order_date, vendor, mode
-    FROM calendar_settings
+    FROM calendar_day_vendors
     WHERE trim(vendor) IN (${placeholders})
-      AND length(trim(vendor)) > 0
     ORDER BY order_date DESC
     LIMIT 5
   `).bind(...candidates).all();

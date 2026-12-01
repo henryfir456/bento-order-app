@@ -16,8 +16,44 @@ const statementChanges = (result) => Number(
   result?.meta?.changes ?? result?.changes ?? 0
 );
 
-export const getCalendarSetting = async (database, orderDate) => {
+// Every vendor open on `orderDate`: the primary first, then extras by name.
+export const getDayVendorOptions = async (database, orderDate, now = new Date()) => {
+  if (!isDateOnly(orderDate)) return [];
+  const result = await database.prepare(`
+    SELECT order_date, vendor, mode, is_primary
+    FROM calendar_day_vendors
+    WHERE order_date = ?
+    ORDER BY is_primary DESC, vendor ASC
+  `).bind(orderDate).all();
+  return rowsFrom(result).map((row) => {
+    const mode = effectiveMode(row);
+    const info = deadlineInfo(orderDate, mode, now);
+    return {
+      vendor: normalizeMenuVendor(row.vendor),
+      rawVendor: row.vendor,
+      mode,
+      isPrimary: Number(row.is_primary) === 1,
+      deadline: info?.deadline || null,
+      isExpired: Boolean(info?.isExpired)
+    };
+  });
+};
+
+export const findDayVendorOption = async (database, orderDate, vendor) => {
+  const wanted = normalizeMenuVendor(vendor);
+  if (!wanted) return null;
+  const options = await getDayVendorOptions(database, orderDate);
+  return options.find((option) => option.vendor === wanted) || null;
+};
+
+export const getCalendarSetting = async (database, orderDate, vendor = null) => {
   if (!isDateOnly(orderDate)) return null;
+  if (normalizeMenuVendor(vendor)) {
+    const option = await findDayVendorOption(database, orderDate, vendor);
+    return option
+      ? { order_date: orderDate, vendor: option.vendor, mode: option.mode }
+      : null;
+  }
   const row = await database.prepare(`
     SELECT order_date, vendor, mode, vendor_source
     FROM calendar_settings
@@ -74,6 +110,16 @@ export const persistCalendarSetting = async (
       occurredAt
     }));
   }
+  if (vendor) {
+    statements.push(prepareStatement(database, `
+      DELETE FROM calendar_extra_vendors
+      WHERE order_date = ? AND vendor = ?
+        AND EXISTS (
+          SELECT 1 FROM calendar_settings
+          WHERE order_date = ? AND vendor = ?
+        )
+    `, [orderDate, vendor, orderDate, vendor]));
+  }
   const results = await runMutationBatch(database, statements);
   return {
     changed: statementChanges(results[0]) === 1,
@@ -89,7 +135,7 @@ export const cancelCalendarGroup = async (
   const occurredAt = resolveClock(clock).toISOString();
   const actor = identity.actor;
   const activeResult = await database.prepare(`
-    SELECT o.order_id, o.user_id, o.total_amount,
+    SELECT o.order_id, o.user_id, o.total_amount, o.vendor,
            u.employee_id, u.line_user_id, u.display_name,
            COALESCE(SUM(oi.quantity), 0) AS total_quantity,
            EXISTS (
@@ -103,7 +149,7 @@ export const cancelCalendarGroup = async (
     JOIN users u ON u.user_id = o.user_id
     LEFT JOIN order_items oi ON oi.order_id = o.order_id
     WHERE o.order_date = ? AND o.status = 'ACTIVE'
-    GROUP BY o.order_id, o.user_id, o.total_amount,
+    GROUP BY o.order_id, o.user_id, o.total_amount, o.vendor,
              u.employee_id, u.line_user_id, u.display_name
     ORDER BY o.order_id
   `).bind(orderDate).all();
@@ -119,7 +165,7 @@ export const cancelCalendarGroup = async (
     throw error;
   }
 
-  const previousSetting = activeOrders.length ? await getCalendarSetting(database, orderDate) : null;
+  const previousVendors = activeOrders.length ? await getDayVendorOptions(database, orderDate) : [];
   const statements = [];
   for (const order of activeOrders) {
     const activeGuard = {
@@ -247,6 +293,17 @@ export const cancelCalendarGroup = async (
   }
 
   statements.push(prepareStatement(database, `
+    DELETE FROM calendar_extra_vendors
+    WHERE order_date = ?
+      AND NOT EXISTS (
+        SELECT 1
+        FROM orders vendor_order
+        JOIN vendor_principals vp ON vp.user_id = vendor_order.user_id
+        WHERE vendor_order.order_date = ? AND vendor_order.status = 'ACTIVE'
+      )
+  `, [orderDate, orderDate]));
+
+  statements.push(prepareStatement(database, `
     INSERT INTO calendar_settings (
       order_date, vendor, mode, vendor_source, updated_by_user_id,
       created_at, updated_at
@@ -272,9 +329,17 @@ export const cancelCalendarGroup = async (
     )
   `, [orderDate, mode, actor.userId, occurredAt, occurredAt, orderDate, orderDate]));
 
-  if (activeOrders.length && previousSetting?.vendor) {
-    const vendorBody = `${orderDate.replace(/-/g, '/')} 已取消開團，這一天的 ${activeOrders.length} 筆訂單全部取消，不需出餐。`;
-    for (const principal of await vendorPrincipalsForName(database, previousSetting.vendor)) {
+  for (const previous of activeOrders.length ? previousVendors : []) {
+    const openVendorNames = new Set(previousVendors.map((option) => option.vendor));
+    const vendorOrderCount = previousVendors.length > 1
+      ? activeOrders.filter((order) => {
+        const orderVendor = normalizeMenuVendor(order.vendor);
+        return orderVendor === previous.vendor
+          || (previous.isPrimary && !openVendorNames.has(orderVendor));
+      }).length
+      : activeOrders.length;
+    const vendorBody = `${orderDate.replace(/-/g, '/')} 已取消開團，這一天的 ${vendorOrderCount} 筆訂單全部取消，不需出餐。`;
+    for (const principal of await vendorPrincipalsForName(database, previous.vendor)) {
       statements.push(notificationStatement(database, {
         userId: principal.userId,
         kind: 'GROUP_CANCELLED',
@@ -363,6 +428,23 @@ ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?'
     WHERE flavor.vendor = '蔡老師'
     ORDER BY flavor.service_date ASC
   `).all();
+  const extraVendorsResult = await database.prepare(`
+    SELECT order_date, vendor, mode
+    FROM calendar_day_vendors
+    WHERE is_primary = 0
+    ORDER BY order_date ASC, vendor ASC
+  `).all();
+  const extraVendorsByDate = rowsFrom(extraVendorsResult).reduce((byDate, row) => {
+    const mode = effectiveMode(row);
+    const info = deadlineInfo(row.order_date, mode, now);
+    (byDate[row.order_date] ||= []).push({
+      vendor: normalizeMenuVendor(row.vendor),
+      mode,
+      deadline: info?.deadline || null,
+      isExpired: Boolean(info?.isExpired)
+    });
+    return byDate;
+  }, {});
   const events = {};
   const likesResult = includeLikes
     ? await database.prepare(`
@@ -409,6 +491,9 @@ ${fromDate ? '  AND o.order_date >= ?' : ''}${toDate ? '  AND o.order_date <= ?'
       isExpired: Boolean(deadlineInfo(row.order_date, mode, now)?.isExpired),
       lunarLabel: null,
       totalQuantity: orderQuantitiesByDate[row.order_date] || 0,
+      ...(vendor && extraVendorsByDate[row.order_date]
+        ? { extraVendors: extraVendorsByDate[row.order_date] }
+        : {}),
       ...(dailyFlavorsByDate[row.order_date] ? {
         dailyFlavorName: dailyFlavorsByDate[row.order_date].name,
         ...((!vendor || vendor === '蔡老師') && dailyFlavorsByDate[row.order_date].imageUrl
@@ -497,3 +582,91 @@ export const getLikes = async (database, { userId, now = new Date() } = {}) => {
 };
 
 export const todayInTaipei = (now = new Date()) => getTaipeiDate(now);
+
+const publicVendorOptions = (options) => options.map(({ rawVendor, ...option }) => option);
+
+// Admin adds (or changes the close mode of) a second vendor for the same meal.
+// The day must already have a primary vendor, and the extra vendor must differ.
+export const saveExtraVendor = async (
+  database,
+  { identity, orderDate, vendor, mode },
+  clock = new Date()
+) => {
+  const occurredAt = resolveClock(clock).toISOString();
+  const primary = await getCalendarSetting(database, orderDate);
+  if (!primary?.vendor) throw conflict('CALENDAR_PRIMARY_VENDOR_REQUIRED');
+  if (primary.vendor === normalizeMenuVendor(vendor)) throw conflict('CALENDAR_VENDOR_ALREADY_OPEN');
+  const actor = identity.actor;
+  await runMutationBatch(database, [
+    prepareStatement(database, `
+      INSERT INTO calendar_extra_vendors (
+        order_date, vendor, mode, updated_by_user_id, created_at, updated_at
+      )
+      SELECT ?, ?, ?, ?, ?, ?
+      WHERE EXISTS (
+        SELECT 1 FROM calendar_settings
+        WHERE order_date = ? AND length(trim(vendor)) > 0 AND vendor <> ?
+      )
+      ON CONFLICT(order_date, vendor) DO UPDATE SET
+        mode = excluded.mode,
+        updated_by_user_id = excluded.updated_by_user_id,
+        updated_at = excluded.updated_at
+    `, [orderDate, vendor, mode, actor.userId, occurredAt, occurredAt, orderDate, vendor]),
+    auditStatement(database, {
+      auditId: randomId('audit'),
+      actorUserId: actor.userId,
+      actorAuthMode: actor.authMode,
+      actorEmployeeIdSnapshot: actor.employeeId,
+      actorLineUserIdSnapshot: actor.lineUserId,
+      action: 'CALENDAR_EXTRA_VENDOR_UPDATED',
+      metadata: { orderDate, vendor, mode },
+      occurredAt,
+      onlyIfPriorMutation: true
+    })
+  ]);
+  return {
+    success: true,
+    setting: await getCalendarSetting(database, orderDate),
+    vendorOptions: publicVendorOptions(await getDayVendorOptions(database, orderDate, clock))
+  };
+};
+
+// Admin removes an extra vendor. Refused while that vendor still has active
+// orders on the day (cancel the whole day instead, which refunds them).
+export const removeExtraVendor = async (
+  database,
+  { identity, orderDate, vendor },
+  clock = new Date()
+) => {
+  const occurredAt = resolveClock(clock).toISOString();
+  const option = await findDayVendorOption(database, orderDate, vendor);
+  if (!option || option.isPrimary) throw conflict('CALENDAR_EXTRA_VENDOR_NOT_FOUND');
+  const actor = identity.actor;
+  const results = await runMutationBatch(database, [
+    prepareStatement(database, `
+      DELETE FROM calendar_extra_vendors
+      WHERE order_date = ? AND vendor = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM orders o
+          WHERE o.order_date = ? AND o.vendor = ? AND o.status = 'ACTIVE'
+        )
+    `, [orderDate, option.rawVendor, orderDate, option.rawVendor]),
+    auditStatement(database, {
+      auditId: randomId('audit'),
+      actorUserId: actor.userId,
+      actorAuthMode: actor.authMode,
+      actorEmployeeIdSnapshot: actor.employeeId,
+      actorLineUserIdSnapshot: actor.lineUserId,
+      action: 'CALENDAR_EXTRA_VENDOR_REMOVED',
+      metadata: { orderDate, vendor: option.vendor },
+      occurredAt,
+      onlyIfPriorMutation: true
+    })
+  ]);
+  if (statementChanges(results[0]) !== 1) throw conflict('CALENDAR_EXTRA_VENDOR_HAS_ORDERS');
+  return {
+    success: true,
+    setting: await getCalendarSetting(database, orderDate),
+    vendorOptions: publicVendorOptions(await getDayVendorOptions(database, orderDate, clock))
+  };
+};

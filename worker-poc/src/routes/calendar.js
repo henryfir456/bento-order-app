@@ -1,6 +1,12 @@
 import { ACTIONS, assertCan, assertSelfTarget } from '../auth/permissions.js';
 import { prepareStatement, runMutationBatch, resolveClock, randomId } from '../db/transactions.js';
-import { cancelCalendarGroup, getCalendarSetting, persistCalendarSetting } from '../domain/calendar.js';
+import {
+  cancelCalendarGroup,
+  getCalendarSetting,
+  persistCalendarSetting,
+  removeExtraVendor,
+  saveExtraVendor
+} from '../domain/calendar.js';
 import { isDateOnly } from '../domain/deadlines.js';
 import { normalizeMenuVendor } from '../domain/menuVendors.js';
 import { badRequest } from '../http/errors.js';
@@ -77,12 +83,13 @@ export const toggleLike = async (database, identity, orderDate, clock = new Date
         updated_by_user_id = NULL, updated_at = ?
     WHERE order_date = ? AND vendor = '蔡老師'
       AND NOT EXISTS (SELECT 1 FROM likes WHERE order_date = ?)
+      AND NOT EXISTS (SELECT 1 FROM calendar_extra_vendors WHERE order_date = ?)
       AND NOT EXISTS (
         SELECT 1 FROM orders
         WHERE order_date = ? AND status = 'ACTIVE'
       )
       AND ${currentIdentity.sql}
-  `, [occurredAt, orderDate, orderDate, orderDate, ...currentIdentity.params]);
+  `, [occurredAt, orderDate, orderDate, orderDate, orderDate, ...currentIdentity.params]);
   const results = await runMutationBatch(database, [assertIdentity, toggle, add, autoOpen, autoClose]);
   const identityChanges = Number(results[0]?.meta?.changes ?? results[0]?.changes ?? 0);
   if (identityChanges !== 1) throw conflict('IDENTITY_SESSION_STALE');
@@ -129,6 +136,25 @@ export const setCalendarSetting = async (database, identity, orderDate, input, c
   return { success: true, setting: result.setting };
 };
 
+export const setCalendarExtraVendor = async (database, identity, orderDate, input, clock = new Date()) => {
+  assertCan(identity, ACTIONS.ADMIN_CALENDAR);
+  if (!isDateOnly(orderDate)) throw badRequest('INVALID_DATE');
+  const vendor = normalizeMenuVendor(input?.vendor);
+  const mode = text(input?.mode).toUpperCase();
+  if (!vendor) throw badRequest('CALENDAR_VENDOR_REQUIRED');
+  if (vendor.length > 200) throw badRequest('CALENDAR_VENDOR_TOO_LONG');
+  if (!['A', 'B'].includes(mode)) throw badRequest('CALENDAR_MODE_REQUIRED');
+  return saveExtraVendor(database, { identity, orderDate, vendor, mode }, clock);
+};
+
+export const deleteCalendarExtraVendor = async (database, identity, orderDate, vendorInput, clock = new Date()) => {
+  assertCan(identity, ACTIONS.ADMIN_CALENDAR);
+  if (!isDateOnly(orderDate)) throw badRequest('INVALID_DATE');
+  const vendor = normalizeMenuVendor(vendorInput);
+  if (!vendor) throw badRequest('CALENDAR_VENDOR_REQUIRED');
+  return removeExtraVendor(database, { identity, orderDate, vendor }, clock);
+};
+
 export const handleCalendarRoute = async (request, env, {
   fetchImpl = globalThis.fetch,
   now = new Date()
@@ -140,13 +166,34 @@ export const handleCalendarRoute = async (request, env, {
   const adminDate = request.method === 'PUT'
     ? dateFromPath(url.pathname, /^\/api\/admin\/calendar\/([^/]+)$/)
     : null;
-  if (!likeDate && !adminDate) return null;
+  const extraVendorDate = ['PUT', 'DELETE'].includes(request.method)
+    ? dateFromPath(url.pathname, /^\/api\/admin\/calendar\/([^/]+)\/extra-vendor$/)
+    : null;
+  if (!likeDate && !adminDate && !extraVendorDate) return null;
   const identity = await requireIdentity(request, env, {
     fetchImpl,
     allowViewAs: false,
     now
   });
   if (likeDate) return jsonResponse(await toggleLike(env.DB, identity, likeDate, now));
+  if (extraVendorDate && request.method === 'DELETE') {
+    return jsonResponse(await deleteCalendarExtraVendor(
+      env.DB,
+      identity,
+      extraVendorDate,
+      url.searchParams.get('vendor'),
+      now
+    ));
+  }
+  if (extraVendorDate) {
+    return jsonResponse(await setCalendarExtraVendor(
+      env.DB,
+      identity,
+      extraVendorDate,
+      await readJson(request),
+      now
+    ));
+  }
   return jsonResponse(await setCalendarSetting(
     env.DB,
     identity,

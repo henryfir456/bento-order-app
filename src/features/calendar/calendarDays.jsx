@@ -66,7 +66,10 @@ export const renderCalendarDays = ({
     if (dayOfWeek === 0 || dayOfWeek === 6) continue;
 
     const event = calendarEvents[dateStr];
-    const eventExpired = Boolean(event?.isExpired || event?.expired);
+    const extraVendors = Array.isArray(event?.extraVendors) ? event.extraVendors : [];
+    // With several vendors the day stays orderable until every vendor closed.
+    const eventExpired = Boolean(event?.isExpired || event?.expired)
+      && extraVendors.every((extra) => Boolean(extra?.isExpired));
     const isUserOrdered = Boolean(userOrdersMap[dateStr]);
     const hasVendor = Boolean(event?.vendor);
     const showDailyFlavorName = Boolean(
@@ -130,8 +133,16 @@ export const renderCalendarDays = ({
         <div className="my-auto min-w-0">
           {hasVendor ? (
             <div className="flex min-w-0 items-center justify-between gap-1">
-              <span className="min-w-0 truncate text-xs font-bold text-gray-700">
+              <span
+                className="min-w-0 truncate text-xs font-bold text-gray-700"
+                title={[event.vendor, ...extraVendors.map((extra) => extra.vendor)].join('、')}
+              >
                 {event.vendor}
+                {extraVendors.length > 0 && (
+                  <span className="block truncate text-[10px] font-bold text-emerald-700">
+                    {extraVendors.map((extra) => `＋${extra.vendor}`).join(' ')}
+                  </span>
+                )}
               </span>
               <span
                 className="shrink-0 whitespace-nowrap text-[11px] font-medium text-gray-500"
@@ -225,7 +236,10 @@ export const renderWeekendEvents = ({ currentMonth, calendarEvents, handleSelect
     .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
     .map(([dateStr, event]) => {
       const date = new Date(`${dateStr}T00:00:00`);
-      const eventExpired = Boolean(event?.isExpired || event?.expired);
+      const extraVendors = Array.isArray(event?.extraVendors) ? event.extraVendors : [];
+    // With several vendors the day stays orderable until every vendor closed.
+    const eventExpired = Boolean(event?.isExpired || event?.expired)
+      && extraVendors.every((extra) => Boolean(extra?.isExpired));
 
       const eventClassName = eventExpired
         ? 'w-full text-left bg-slate-100 border border-slate-300 hover:bg-slate-200 rounded-xl p-3 transition-colors'

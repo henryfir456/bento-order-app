@@ -22,7 +22,7 @@ import {
   projectionItemId,
   resolveEffectiveMenuState
 } from './menuItemChanges.js';
-import { compatibilityVendorCandidates } from './menuVendors.js';
+import { compatibilityVendorCandidates, normalizeMenuVendor } from './menuVendors.js';
 
 const VALID_FLOORS = new Set(['1樓', '9樓']);
 const ORDER_OPERATION = 'CREATE_OR_REPLACE_ORDER';
@@ -64,12 +64,29 @@ const parseQuantity = (value) => {
   return null;
 };
 
-const currentSetting = async (database, orderDate) => database.prepare(`
-  SELECT order_date, vendor, mode
-  FROM calendar_settings
-  WHERE order_date = ?
-  LIMIT 1
-`).bind(orderDate).first();
+// The day's vendor the order is for: the requested one when given (it must be
+// open that day), otherwise the day's primary vendor. `vendor` is the stored
+// calendar spelling, which new orders copy.
+const currentSetting = async (database, orderDate, requestedVendor = '') => {
+  const rows = rowsFrom(await database.prepare(`
+    SELECT order_date, vendor, mode, is_primary
+    FROM calendar_day_vendors
+    WHERE order_date = ?
+    ORDER BY is_primary DESC, vendor ASC
+  `).bind(orderDate).all());
+  const wanted = normalizeMenuVendor(requestedVendor);
+  if (!wanted) return rows.find((row) => Number(row.is_primary) === 1) || null;
+  return rows.find((row) => normalizeMenuVendor(row.vendor) === wanted) || null;
+};
+
+// Close mode of the vendor an existing order belongs to; orders whose vendor
+// no longer matches a configured row fall back to the day's primary vendor.
+const orderModeSql = (orderAlias) => `COALESCE(
+  (SELECT extra.mode FROM calendar_extra_vendors extra
+    WHERE extra.order_date = ${orderAlias}.order_date AND extra.vendor = ${orderAlias}.vendor),
+  (SELECT primary_cs.mode FROM calendar_settings primary_cs
+    WHERE primary_cs.order_date = ${orderAlias}.order_date)
+)`;
 
 const currentMenuRows = async (database, vendor, targetDate) => {
   const resolution = await resolveEffectiveMenuState(database, { vendor, targetDate });
@@ -174,8 +191,11 @@ const assertOrderRequest = async (database, identity, input, clock) => {
   const note = text(input.note);
   if (note.length > 2000) throw badRequest('ORDER_NOTE_TOO_LONG');
 
-  const setting = await currentSetting(database, targetDate);
-  if (!setting || !text(setting.vendor)) throw notFound('ORDER_PAGE_SETTING_NOT_FOUND');
+  const requestedVendor = text(getInputValue(input, 'vendor'));
+  const setting = await currentSetting(database, targetDate, requestedVendor);
+  if (!setting || !text(setting.vendor)) {
+    throw notFound(requestedVendor ? 'ORDER_VENDOR_NOT_OPEN' : 'ORDER_PAGE_SETTING_NOT_FOUND');
+  }
   const vendorId = await canonicalVendorIdForNewOrder(database, setting.vendor);
   const now = resolveClock(clock);
   const requestedTargetUserId = normalizeTargetUserId(
@@ -197,11 +217,23 @@ const assertOrderRequest = async (database, identity, input, clock) => {
   const items = normalizeItems(getInputValue(input, 'items', 'orderItems'), menu.rows);
   const replaceExisting = input.replaceExisting !== false && input.replace_existing !== false;
   const activeOrder = await database.prepare(`
-    SELECT order_id, total_amount
-    FROM orders
-    WHERE user_id = ? AND order_date = ? AND status = 'ACTIVE'
+    SELECT o.order_id, o.total_amount, o.vendor, ${orderModeSql('o')} AS mode
+    FROM orders o
+    WHERE o.user_id = ? AND o.order_date = ? AND o.status = 'ACTIVE'
     LIMIT 1
   `).bind(permission.targetUserId, targetDate).first();
+  // Switching to another vendor cancels the current order, so that vendor's
+  // own deadline must still be open too.
+  if (activeOrder && activeOrder.vendor !== setting.vendor) {
+    const previousTiming = resolveOrderMutationTiming({
+      actor: permission.actor,
+      isDelegated: permission.isDelegated,
+      targetDate,
+      mode: activeOrder.mode === 'B' ? 'B' : 'A',
+      now
+    });
+    if (!previousTiming.allowed) throw badRequest('DEADLINE_CLOSED');
+  }
   return {
     actor,
     target: permission.target,
@@ -309,9 +341,8 @@ const buildOrderStatements = (database, context, actor, details) => {
     AND ${identityPredicate.sql}
     AND EXISTS (
       SELECT 1
-      FROM calendar_settings cs
-      WHERE cs.order_date = ?
-        AND length(trim(cs.vendor)) > 0
+      FROM calendar_day_vendors cs
+      WHERE cs.order_date = ? AND cs.vendor = ?
         ${calendarTimingPredicate}
     )
     AND (SELECT COUNT(*) FROM priced) = ?
@@ -331,6 +362,7 @@ const buildOrderStatements = (database, context, actor, details) => {
     targetUserId,
     ...identityPredicate.params,
     targetDate,
+    context.setting.vendor,
     ...calendarTimingParams,
     items.length,
     replaceExisting ? 1 : 0,
@@ -432,10 +464,9 @@ const buildOrderStatements = (database, context, actor, details) => {
                 THEN (SELECT SUM(quantity * price) FROM priced)
                 ELSE NULL END,
            'ACTIVE', ?, ?, ?, ?
-    FROM calendar_settings cs
+    FROM calendar_day_vendors cs
     JOIN users u ON u.user_id = ?
-      WHERE cs.order_date = ?
-      AND length(trim(cs.vendor)) > 0
+      WHERE cs.order_date = ? AND cs.vendor = ?
       ${calendarTimingPredicate}
       AND NOT EXISTS (
         SELECT 1 FROM vendor_principals vp WHERE vp.user_id = u.user_id
@@ -456,6 +487,7 @@ const buildOrderStatements = (database, context, actor, details) => {
     occurredAt,
     actor.userId,
     targetDate,
+    context.setting.vendor,
     ...calendarTimingParams,
     ...guardParams
   ]);
@@ -572,6 +604,9 @@ export const createOrReplaceOrder = async (database, identity, input, clock = ne
   const requestPayload = {
     targetDate: context.targetDate,
     targetUserId: context.targetUserId,
+    ...(Number(context.setting.is_primary) === 1
+      ? {}
+      : { vendor: normalizeMenuVendor(context.setting.vendor) }),
     pickupFloor: context.pickupFloor,
     note: context.note,
     replaceExisting: context.replaceExisting,
@@ -623,9 +658,8 @@ export const createOrReplaceOrder = async (database, identity, input, clock = ne
 
 const activeOrderForCancellation = async (database, orderId) => database.prepare(`
   SELECT o.order_id, o.user_id, o.order_date, o.total_amount, o.status,
-         cs.mode
+         ${orderModeSql('o')} AS mode
   FROM orders o
-  LEFT JOIN calendar_settings cs ON cs.order_date = o.order_date
   WHERE o.order_id = ?
   LIMIT 1
 `).bind(orderId).first();
@@ -709,8 +743,8 @@ export const cancelOrder = async (
         const deadlineB = deadlineAt(order.order_date, 'B').toISOString();
         const calendarTimingPredicate = permission.timing.cutoffApplies
           ? `AND (
-              (cs.mode = 'A' AND ? <= ?)
-              OR (cs.mode = 'B' AND ? <= ?)
+              (${orderModeSql('o')} = 'A' AND ? <= ?)
+              OR (${orderModeSql('o')} = 'B' AND ? <= ?)
             )`
           : '';
         const calendarTimingParams = permission.timing.cutoffApplies
@@ -720,8 +754,8 @@ export const cancelOrder = async (
           EXISTS (
             SELECT 1
             FROM orders o
-            JOIN calendar_settings cs ON cs.order_date = o.order_date
             WHERE o.order_id = ?
+              AND ${orderModeSql('o')} IS NOT NULL
               AND o.user_id = ?
               AND o.status = 'ACTIVE'
               AND NOT EXISTS (

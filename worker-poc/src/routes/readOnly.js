@@ -4,8 +4,10 @@ import { getActiveAnnouncements } from '../domain/announcements.js';
 import {
   getCalendarEvents,
   getCalendarSetting,
+  getDayVendorOptions,
   getLikes
 } from '../domain/calendar.js';
+import { normalizeMenuVendor } from '../domain/menuVendors.js';
 import { deadlineInfo, getTaipeiDate, isDateOnly } from '../domain/deadlines.js';
 import { getCustomerMenu } from '../domain/menu.js';
 import { rankCaiTeacherMenu } from '../domain/menuPopularity.js';
@@ -210,9 +212,39 @@ export const handleReadOnlyRequest = async (request, env, {
     if (viewAsAndDelegatedTarget(url, targetUserId)) {
       throw forbidden('ORDER_TARGET_MODE_CONFLICT');
     }
-    const setting = await getCalendarSetting(env.DB, targetDate);
+    const requestedVendor = normalizeMenuVendor(url.searchParams.get('vendor'));
+    const vendorOptions = (await getDayVendorOptions(env.DB, targetDate, now))
+      .map(({ rawVendor, ...option }) => option);
+    let setting = await getCalendarSetting(env.DB, targetDate, requestedVendor || null);
     if (!setting || !setting.vendor) {
-      throw notFound('ORDER_PAGE_SETTING_NOT_FOUND');
+      throw notFound(requestedVendor ? 'ORDER_VENDOR_NOT_OPEN' : 'ORDER_PAGE_SETTING_NOT_FOUND');
+    }
+    const orderPermission = (mode) => (identity.viewAs
+      ? null
+      : resolveOrderPermission(env.DB, identity, {
+        targetUserId,
+        targetDate,
+        mode,
+        now,
+        enforceProxyDelegatedDate: false
+      }));
+    let permission = await orderPermission(setting.mode);
+    // With several vendors open and none picked, show the one the user
+    // already ordered from.
+    if (!requestedVendor && vendorOptions.length > 1) {
+      const subjectUserId = (permission?.target || subject).userId;
+      const existing = await env.DB.prepare(`
+        SELECT vendor FROM orders
+        WHERE user_id = ? AND order_date = ? AND status <> 'CANCELLED'
+        ORDER BY created_at DESC, order_id DESC
+        LIMIT 1
+      `).bind(subjectUserId, targetDate).first();
+      const existingVendor = normalizeMenuVendor(existing?.vendor);
+      const option = vendorOptions.find((candidate) => candidate.vendor === existingVendor);
+      if (option && option.vendor !== setting.vendor) {
+        setting = { order_date: targetDate, vendor: option.vendor, mode: option.mode };
+        permission = await orderPermission(setting.mode);
+      }
     }
     const baseMenu = await getCustomerMenu(env.DB, { vendor: setting.vendor, targetDate });
     const menu = targetDate >= '2026-10-14'
@@ -223,15 +255,6 @@ export const handleReadOnlyRequest = async (request, env, {
       targetDate,
       menu
     });
-    const permission = identity.viewAs
-      ? null
-      : await resolveOrderPermission(env.DB, identity, {
-        targetUserId,
-        targetDate,
-        mode: setting.mode,
-        now,
-        enforceProxyDelegatedDate: false
-      });
     const orderSubject = permission?.target || subject;
     const myOrder = await getReadableOrder(env.DB, orderSubject.userId, targetDate, {
       includeCompleted: isHistoricalOrderDate(targetDate, now),
@@ -240,6 +263,7 @@ export const handleReadOnlyRequest = async (request, env, {
     return jsonResponse({
       success: true,
       setting,
+      vendorOptions,
       deadline: permission?.timing.deadline || deadlineInfo(targetDate, setting.mode, now),
       menu,
       ...(dailyFlavor ? { dailyFlavor } : {}),

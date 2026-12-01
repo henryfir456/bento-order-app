@@ -693,11 +693,11 @@ const createWorkerOperations = ({ workerRequest }) => ({
     'getOrderStatistics', 'GET', '/api/orders/statistics',
     { query: { period, viewAs: viewAsUserId } }
   ),
-  getOrderPage: ({ targetDate, viewAsUserId, targetUserId } = {}) => workerRequest(
+  getOrderPage: ({ targetDate, viewAsUserId, targetUserId, vendor } = {}) => workerRequest(
     'getOrderPage',
     'GET',
     '/api/order-page',
-    { query: { targetDate, viewAs: viewAsUserId, targetUserId } }
+    { query: { targetDate, viewAs: viewAsUserId, targetUserId, vendor } }
   ),
   getOrderTargets: () => workerRequest(
     'getOrderTargets',
@@ -912,7 +912,19 @@ const createWorkerOperations = ({ workerRequest }) => ({
     `/api/admin/calendar/${encodeURIComponent(String(dateStr || '').trim())}`,
     { body: { vendor, mode: calendarMode(vendor, mode) } }
   ),
-  submitOrder: ({ pickup_floor, target_date, items, note, targetUserId, idempotencyKey } = {}) => workerRequest(
+  setCalendarExtraVendor: ({ dateStr, vendor, mode } = {}) => workerRequest(
+    'setCalendarExtraVendor',
+    'PUT',
+    `/api/admin/calendar/${encodeURIComponent(String(dateStr || '').trim())}/extra-vendor`,
+    { body: { vendor, mode: calendarMode(vendor, mode) } }
+  ),
+  removeCalendarExtraVendor: ({ dateStr, vendor } = {}) => workerRequest(
+    'removeCalendarExtraVendor',
+    'DELETE',
+    `/api/admin/calendar/${encodeURIComponent(String(dateStr || '').trim())}/extra-vendor`,
+    { query: { vendor } }
+  ),
+  submitOrder: ({ pickup_floor, target_date, items, note, targetUserId, vendor, idempotencyKey } = {}) => workerRequest(
     'submitOrder',
     'POST',
     '/api/orders',
@@ -921,6 +933,7 @@ const createWorkerOperations = ({ workerRequest }) => ({
       body: {
         targetDate: target_date,
         ...(targetUserId ? { targetUserId } : {}),
+        ...(vendor ? { vendor } : {}),
         pickupFloor: pickup_floor,
         replaceExisting: true,
         items: Array.isArray(items)

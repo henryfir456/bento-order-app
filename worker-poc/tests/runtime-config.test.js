@@ -84,7 +84,8 @@ test('default Wrangler runtime and D1 migration directory are formal', () => {
       '0035_admin_vendor_close_pref.sql',
       '0036_reminder_schedule.sql',
       '0037_feedback_entries.sql',
-    '0038_auto_reimbursement_settings.sql'
+    '0038_auto_reimbursement_settings.sql',
+      '0039_calendar_extra_vendors.sql'
     ]
   );
 });
