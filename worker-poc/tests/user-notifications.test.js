@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { handleScheduled } from '../src/formalWorker.js';
-import { purgeOldNotifications } from '../src/domain/userNotifications.js';
+import { purgeOldNotifications, pushLineText } from '../src/domain/userNotifications.js';
 import { handleFormalRequest, profileFetch, request, seedUser } from './helpers/formal-fixtures.js';
 import { callOrderRoute, ORDER_DATE, seedOrderDatabase, userProfile } from './helpers/order-fixtures.js';
 
@@ -219,4 +219,41 @@ test('read-all marks only the caller\'s notifications read', async () => {
   assert.equal((await notificationsFor(database, buyer, now)).body.unreadCount, 0);
   const other = userProfile('user-2', 'token-user-2');
   assert.equal((await notificationsFor(database, other, now)).body.unreadCount, 1);
+});
+
+test('LINE push retries a timed-out or 5xx multicast with the same retry key, then reports success', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push(init.headers['X-Line-Retry-Key']);
+    if (calls.length === 1) throw Object.assign(new Error('timeout'), { name: 'TimeoutError' });
+    if (calls.length === 2) return { ok: false, status: 500, json: async () => ({ message: 'busy' }) };
+    return { ok: true, status: 200 };
+  };
+  const result = await pushLineText({ LINE_MESSAGING_CHANNEL_ACCESS_TOKEN: 'secret' }, fetchImpl, ['u1', 'u2'], 'hi', { sleep: async () => {} });
+  assert.equal(result.status, 'PUSHED');
+  assert.equal(result.sent, 2);
+  assert.equal(result.attempts, 3);
+  assert.equal(calls.length, 3);
+  assert.ok(calls[0]);
+  assert.equal(new Set(calls).size, 1);
+});
+
+test('LINE push treats 409 on a retry as already delivered, and does not retry a 4xx error', async () => {
+  let count = 0;
+  const conflict = await pushLineText({ LINE_MESSAGING_CHANNEL_ACCESS_TOKEN: 'secret' }, async () => {
+    count += 1;
+    return count === 1 ? { ok: false, status: 503, json: async () => ({}) } : { ok: false, status: 409, json: async () => ({}) };
+  }, ['u1'], 'hi', { sleep: async () => {} });
+  assert.equal(conflict.status, 'PUSHED');
+
+  let badCalls = 0;
+  const bad = await pushLineText({ LINE_MESSAGING_CHANNEL_ACCESS_TOKEN: 'secret' }, async () => {
+    badCalls += 1;
+    return { ok: false, status: 400, json: async () => ({ message: 'The request body has 1 error(s)' }) };
+  }, ['u1'], 'hi', { sleep: async () => {} });
+  assert.equal(badCalls, 1);
+  assert.equal(bad.status, 'LINE_PUSH_FAILED');
+  assert.equal(bad.httpStatus, 400);
+  assert.equal(bad.message, 'The request body has 1 error(s)');
+  assert.equal(bad.sent, 0);
 });

@@ -27,6 +27,12 @@
 - Add explicitly labeled, browser-memory-only Vendor and Admin settlement fixtures for local order, partial-transfer, dispute, correction, and reversal UAT; these do not authenticate with LINE or call the Worker or a bank (Issues #123–#125).
 - Add a read-only formal Worker/D1 drift report and make the direct release runner stop when D1 migration state is not in sync; formal deployment remains a direct Wrangler or Cloudflare API action.
 
+## [0.24.4] - 2026-12-11
+
+### Fixed
+- LINE pushes from the scheduled notifications (18:00 已收單通知, 10:00 蔡老師結單, order reminders) now wait up to 8 seconds and retry a timed-out, 429 or 5xx multicast up to three times with the same `X-Line-Retry-Key`, so a brief LINE hiccup no longer silently drops the message. The cron log records LINE's error message and attempt count.
+- Enable Workers Logs on the formal Worker so cron results (including LINE push status) can be looked up afterwards.
+
 ## [0.24.3] - 2026-12-01
 
 ### Changed
