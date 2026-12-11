@@ -201,7 +201,8 @@ const vendorDayTotals = async (database, orderDate, vendorName) => {
   const filter = await vendorOrderFilter(database, orderDate, vendorName);
   const totals = await database.prepare(`
     SELECT COUNT(DISTINCT o.order_id) AS order_count,
-      COALESCE(SUM(oi.quantity), 0) AS portions
+      COALESCE(SUM(oi.quantity), 0) AS portions,
+      COALESCE(SUM(oi.subtotal), 0) AS amount
     FROM orders o
     LEFT JOIN order_items oi ON oi.order_id = o.order_id
     WHERE o.order_date = ? AND o.status = 'ACTIVE'
@@ -209,7 +210,8 @@ const vendorDayTotals = async (database, orderDate, vendorName) => {
   `).bind(orderDate, ...filter.params).first();
   return {
     orderCount: Number(totals?.order_count || 0),
-    portions: Number(totals?.portions || 0)
+    portions: Number(totals?.portions || 0),
+    amount: Number(totals?.amount || 0)
   };
 };
 
@@ -265,11 +267,11 @@ const notifyOneVendorClosed = async (database, env, now, orderDate, vendorName, 
   const principals = [...vendorPrincipals, ...adminSubscribers];
   if (!principals.length) return { status: 'SKIP_NO_VENDOR_PRINCIPAL', orderDate, vendor: vendorName, notified: 0 };
 
-  const { orderCount, portions } = await vendorDayTotals(database, orderDate, vendorName);
+  const { orderCount, portions, amount } = await vendorDayTotals(database, orderDate, vendorName);
   const label = orderDate.replace(/-/g, '/');
   const items = orderCount > 0 ? await vendorClosedItemLines(database, orderDate, vendorName) : [];
   const orderPart = orderCount > 0
-    ? `${label} 已收單，共 ${orderCount} 筆訂單、${portions} 份餐點：\n${items.join('\n')}`
+    ? `${label} 已收單，共 ${orderCount} 筆訂單、${portions} 份餐點，總金額 ${amount.toLocaleString('en-US')} 元：\n${items.join('\n')}`
     : `${label} 已收單，這一天沒有訂單。`;
   let upcoming = [];
   try {
@@ -310,25 +312,75 @@ const notifyOneVendorClosed = async (database, env, now, orderDate, vendorName, 
 
 const LATE_ORDER_VENDOR = '蔡老師';
 const LINE_MULTICAST_URL = 'https://api.line.me/v2/bot/message/multicast';
-const LINE_PUSH_TIMEOUT_MS = 3000;
+// LINE can be slow for a moment; one cron run may wait longer than a page
+// request, and a failed or timed-out call is retried with the same
+// X-Line-Retry-Key so LINE never delivers the message twice.
+const LINE_PUSH_TIMEOUT_MS = 8000;
+const LINE_PUSH_ATTEMPTS = 3;
+const LINE_PUSH_RETRY_DELAY_MS = 1000;
 const LINE_MULTICAST_LIMIT = 500;
 
-export const pushLineText = async (env, fetchImpl, lineUserIds, text) => {
+const isRetryableStatus = (status) => status === 429 || status >= 500;
+const errorMessageFrom = async (response) => {
+  try {
+    const body = await response.json();
+    return typeof body?.message === 'string' ? body.message.slice(0, 200) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const postMulticast = async (fetchImpl, token, to, text, { sleep }) => {
+  const retryKey = globalThis.crypto.randomUUID();
+  let last = { ok: false, error: 'Error' };
+  for (let attempt = 1; attempt <= LINE_PUSH_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await fetchImpl(LINE_MULTICAST_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'X-Line-Retry-Key': retryKey
+        },
+        body: JSON.stringify({ to, messages: [{ type: 'text', text }] }),
+        signal: AbortSignal.timeout(LINE_PUSH_TIMEOUT_MS)
+      });
+      // 409 means LINE already accepted this retry key on an earlier attempt.
+      if (response.ok || (attempt > 1 && response.status === 409)) return { ok: true, attempts: attempt };
+      last = { ok: false, httpStatus: response.status, message: await errorMessageFrom(response), attempts: attempt };
+      if (!isRetryableStatus(response.status)) return last;
+    } catch (error) {
+      last = { ok: false, error: error?.name || 'Error', attempts: attempt };
+    }
+    if (attempt < LINE_PUSH_ATTEMPTS) await sleep(LINE_PUSH_RETRY_DELAY_MS * attempt);
+  }
+  return last;
+};
+
+export const pushLineText = async (env, fetchImpl, lineUserIds, text, {
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+} = {}) => {
   const token = env?.LINE_MESSAGING_CHANNEL_ACCESS_TOKEN;
   if (!token || !lineUserIds.length) return { status: token ? 'SKIP_NO_RECIPIENT' : 'SKIP_NO_TOKEN', sent: 0 };
   let sent = 0;
+  let attempts = 0;
   for (let index = 0; index < lineUserIds.length; index += LINE_MULTICAST_LIMIT) {
     const to = lineUserIds.slice(index, index + LINE_MULTICAST_LIMIT);
-    const response = await fetchImpl(LINE_MULTICAST_URL, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ to, messages: [{ type: 'text', text }] }),
-      signal: AbortSignal.timeout(LINE_PUSH_TIMEOUT_MS)
-    });
-    if (!response.ok) return { status: 'LINE_PUSH_FAILED', httpStatus: response.status, sent };
+    const result = await postMulticast(fetchImpl, token, to, text, { sleep });
+    attempts += result.attempts || 0;
+    if (!result.ok) {
+      return {
+        status: result.httpStatus ? 'LINE_PUSH_FAILED' : 'LINE_PUSH_ERROR',
+        ...(result.httpStatus ? { httpStatus: result.httpStatus } : {}),
+        ...(result.message ? { message: result.message } : {}),
+        ...(result.error ? { error: result.error } : {}),
+        attempts,
+        sent
+      };
+    }
     sent += to.length;
   }
-  return { status: 'PUSHED', sent };
+  return { status: 'PUSHED', sent, attempts };
 };
 
 // 10:00 Taipei cron: today's 蔡老師 (mode A) group has just closed. Tell each

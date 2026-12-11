@@ -3,6 +3,10 @@
   "name": "bento-api-poc",
   "main": "src/formalWorker.js",
   "compatibility_date": "2026-09-07",
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
   "vars": {
     "VENDOR_CODE_LOGIN_ENABLED": "true",
     "LINE_CHANNEL_ID": "2011372097",
