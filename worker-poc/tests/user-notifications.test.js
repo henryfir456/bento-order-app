@@ -96,6 +96,7 @@ test('18:00 cron sends the vendor one order-closed notification and stays idempo
   assert.equal(vendor.body.notifications.length, 1);
   assert.equal(vendor.body.notifications[0].kind, 'VENDOR_ORDER_CLOSED');
   assert.match(vendor.body.notifications[0].body, /1 筆訂單、2 份餐點/);
+  assert.match(vendor.body.notifications[0].body, /總金額 [1-9][0-9,]* 元：/);
   assert.match(vendor.body.notifications[0].body, /接下來三次日期/);
   assert.match(vendor.body.notifications[0].body, /2026\/09\/09（三） 尚未開團/);
   assert.match(vendor.body.notifications[0].body, /2026\/09\/10（四） 已開團/);

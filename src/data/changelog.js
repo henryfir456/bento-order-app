@@ -12,6 +12,9 @@ export const APP_VERSION = CHANGELOG.find(isFormalRelease)?.version || packageJs
 // Traditional Chinese copy here so the UI does not render the raw Markdown.
 const UI_CHANGELOG_TRANSLATIONS = Object.freeze({
   '0.24.4': [
+    { name: '調整', changes: [
+      '18:00 已收單通知多顯示當天的總金額。'
+    ] },
     { name: '修正', changes: [
       '排程發 LINE 通知（已收單、蔡老師結單、訂餐提醒）時，LINE 一時沒回應會自動重試，不會重複發送，避免訊息漏發。'
     ] }

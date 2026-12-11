@@ -29,6 +29,9 @@
 
 ## [0.24.4] - 2026-12-11
 
+### Changed
+- The 18:00 已收單通知 (bell and LINE) now includes the day's total amount for that vendor, summed from order item subtotals.
+
 ### Fixed
 - LINE pushes from the scheduled notifications (18:00 已收單通知, 10:00 蔡老師結單, order reminders) now wait up to 8 seconds and retry a timed-out, 429 or 5xx multicast up to three times with the same `X-Line-Retry-Key`, so a brief LINE hiccup no longer silently drops the message. The cron log records LINE's error message and attempt count.
 - Enable Workers Logs on the formal Worker so cron results (including LINE push status) can be looked up afterwards.

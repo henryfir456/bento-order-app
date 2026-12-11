@@ -201,7 +201,8 @@ const vendorDayTotals = async (database, orderDate, vendorName) => {
   const filter = await vendorOrderFilter(database, orderDate, vendorName);
   const totals = await database.prepare(`
     SELECT COUNT(DISTINCT o.order_id) AS order_count,
-      COALESCE(SUM(oi.quantity), 0) AS portions
+      COALESCE(SUM(oi.quantity), 0) AS portions,
+      COALESCE(SUM(oi.subtotal), 0) AS amount
     FROM orders o
     LEFT JOIN order_items oi ON oi.order_id = o.order_id
     WHERE o.order_date = ? AND o.status = 'ACTIVE'
@@ -209,7 +210,8 @@ const vendorDayTotals = async (database, orderDate, vendorName) => {
   `).bind(orderDate, ...filter.params).first();
   return {
     orderCount: Number(totals?.order_count || 0),
-    portions: Number(totals?.portions || 0)
+    portions: Number(totals?.portions || 0),
+    amount: Number(totals?.amount || 0)
   };
 };
 
@@ -265,11 +267,11 @@ const notifyOneVendorClosed = async (database, env, now, orderDate, vendorName, 
   const principals = [...vendorPrincipals, ...adminSubscribers];
   if (!principals.length) return { status: 'SKIP_NO_VENDOR_PRINCIPAL', orderDate, vendor: vendorName, notified: 0 };
 
-  const { orderCount, portions } = await vendorDayTotals(database, orderDate, vendorName);
+  const { orderCount, portions, amount } = await vendorDayTotals(database, orderDate, vendorName);
   const label = orderDate.replace(/-/g, '/');
   const items = orderCount > 0 ? await vendorClosedItemLines(database, orderDate, vendorName) : [];
   const orderPart = orderCount > 0
-    ? `${label} 已收單，共 ${orderCount} 筆訂單、${portions} 份餐點：\n${items.join('\n')}`
+    ? `${label} 已收單，共 ${orderCount} 筆訂單、${portions} 份餐點，總金額 ${amount.toLocaleString('en-US')} 元：\n${items.join('\n')}`
     : `${label} 已收單，這一天沒有訂單。`;
   let upcoming = [];
   try {
