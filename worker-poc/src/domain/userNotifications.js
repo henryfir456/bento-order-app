@@ -142,6 +142,8 @@ const vendorOrderFilter = async (database, orderDate, vendorName) => {
 };
 
 const VARIANT_LABELS = { HALF: '半飯', PLUS: '加量' };
+// A name that already says the variant (e.g. 醬燒板豆腐（加飯）) gets no label.
+const VARIANT_SYNONYMS = { HALF: ['半飯'], PLUS: ['加量', '加飯'] };
 
 // "品名 × 份數" lines for the day's active orders, largest first.
 const vendorClosedItemLines = async (database, orderDate, vendorName) => {
@@ -158,8 +160,10 @@ const vendorClosedItemLines = async (database, orderDate, vendorName) => {
     ORDER BY quantity DESC, name
   `).bind(orderDate, ...filter.params).all();
   return rowsFrom(result).map((row) => {
-    const variant = VARIANT_LABELS[String(row.variant_key).trim().toUpperCase()] || '';
-    const name = variant && !row.name.includes(variant) ? `${row.name}（${variant}）` : row.name;
+    const key = String(row.variant_key).trim().toUpperCase();
+    const variant = VARIANT_LABELS[key] || '';
+    const said = (VARIANT_SYNONYMS[key] || []).some((word) => row.name.includes(word));
+    const name = variant && !said ? `${row.name}（${variant}）` : row.name;
     return `${name} × ${Number(row.quantity)}`;
   });
 };
