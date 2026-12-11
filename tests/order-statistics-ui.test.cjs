@@ -99,6 +99,7 @@ test('footprints and order summary show variants as dish names, not BASE/HALF co
   assert.equal(dishLabel({ name: 'C.特餐（半飯）', variantKey: 'HALF' }), 'C.特餐（半飯）');
   assert.equal(dishLabel({ name: 'C.特餐(半飯)', variantKey: 'HALF' }), 'C.特餐（半飯）');
   assert.equal(dishLabel({ name: '風味便當', variantKey: 'PLUS' }), '風味便當（加量）');
+  assert.equal(dishLabel({ name: '醬燒板豆腐（加飯）', variantKey: 'PLUS' }), '醬燒板豆腐（加飯）');
   const { formatOrderItemLabel } = await import('../src/features/admin/orderSummary.js');
   assert.equal(formatOrderItemLabel({ itemName: '紅麴豆腐', vendor: '禾拾', variantKey: 'HALF' }), '紅麴豆腐（半飯） · 禾拾');
   assert.equal(formatOrderItemLabel({ itemName: '紅麴豆腐', vendor: '禾拾', variantKey: 'BASE' }), '紅麴豆腐 · 禾拾');

@@ -27,6 +27,11 @@
 - Add explicitly labeled, browser-memory-only Vendor and Admin settlement fixtures for local order, partial-transfer, dispute, correction, and reversal UAT; these do not authenticate with LINE or call the Worker or a bank (Issues #123–#125).
 - Add a read-only formal Worker/D1 drift report and make the direct release runner stop when D1 migration state is not in sync; formal deployment remains a direct Wrangler or Cloudflare API action.
 
+## [0.24.5] - 2026-12-11
+
+### Fixed
+- A PLUS dish whose name already says 加飯 (e.g. 醬燒板豆腐（加飯）) no longer gets an extra （加量） label in order lists, footprints, the vendor workbench, or the 18:00 已收單通知.
+
 ## [0.24.4] - 2026-12-11
 
 ### Changed

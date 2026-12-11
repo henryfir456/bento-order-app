@@ -11,6 +11,11 @@ export const APP_VERSION = CHANGELOG.find(isFormalRelease)?.version || packageJs
 // CHANGELOG.md is the English developer/release record. Keep user-facing
 // Traditional Chinese copy here so the UI does not render the raw Markdown.
 const UI_CHANGELOG_TRANSLATIONS = Object.freeze({
+  '0.24.5': [
+    { name: '修正', changes: [
+      '品名已經寫「加飯」的加量餐點（例如醬燒板豆腐（加飯）），不再多顯示一個（加量）。'
+    ] }
+  ],
   '0.24.4': [
     { name: '調整', changes: [
       '18:00 已收單通知多顯示當天的總金額。'
